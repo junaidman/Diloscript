@@ -1,0 +1,21 @@
+(* Diloscript design draft. Quoted strings are literals. *)
+(* Commas concatenate, | selects, [] is optional, {} repeats. *)
+(* Identifier, Integer, StringLiteral are lexical tokens in docs/language.md. *)
+
+Program     = "module", Path, ";", { Import }, Permissions, Function, { Function } ;
+Import      = "import", Path, ";" ;
+Permissions = "permit", "{", { Grant }, "}" ;
+Grant       = Path, [ "(", StringLiteral, ")" ], ";" ;
+Function    = "fn", Identifier, "(", [ Parameters ], ")", "->", Type, Block ;
+Parameters  = Parameter, { ",", Parameter } ;
+Parameter   = Identifier, ":", Type ;
+Type        = [ "&", [ "mut" ] ], Path, [ "<", Type, { ",", Type }, ">" ] ;
+Block       = "{", { Statement }, "}" ;
+Statement   = Binding | Branch | Return | Call, ";" ;
+Binding     = ( "let" | "mut" ), Identifier, [ ":", Type ], "=", Expression, ";" ;
+Branch      = "if", Expression, Block, [ "else", Block ] ;
+Return      = "return", [ Expression ], ";" ;
+Expression  = Integer | StringLiteral | "true" | "false" | Path, [ Arguments ] ;
+Call        = Path, Arguments ;
+Arguments   = "(", [ Expression, { ",", Expression } ], ")" ;
+Path        = Identifier, { ".", Identifier } ;

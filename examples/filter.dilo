@@ -1,0 +1,10 @@
+module filter;
+
+permit {}
+
+fn on_request(request: &Request) -> Action {
+    if request.is_tracker {
+        return Action.Block;
+    }
+    return Action.Allow;
+}

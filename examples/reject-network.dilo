@@ -1,0 +1,10 @@
+module example;
+
+import std.net;
+
+permit {}
+
+fn sync() -> void {
+    // Expected permission error. The package has no network grant.
+    net.send("https://example.com", "hello");
+}
