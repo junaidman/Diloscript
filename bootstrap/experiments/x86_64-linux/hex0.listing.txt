@@ -1,0 +1,64 @@
+00b0  48 83 ec 10              sub rsp,16
+00b4  41 bc ff ff ff ff        mov r12d,-1
+read:
+00ba  31 c0                    xor eax,eax
+00bc  31 ff                    xor edi,edi
+00be  48 89 e6                 mov rsi,rsp
+00c1  ba 01 00 00 00           mov edx,1
+00c6  0f 05                    syscall (read)
+00c8  48 85 c0                 test rax,rax
+00cb  74 68                    je eof
+00cd  78 77                    js io_error
+00cf  0f b6 04 24              movzx eax,byte [rsp]
+00d3  3c 20                    cmp al,space
+00d5  74 e3                    je read
+00d7  3c 0a                    cmp al,LF
+00d9  74 df                    je read
+00db  3c 0d                    cmp al,CR
+00dd  74 db                    je read
+00df  3c 09                    cmp al,tab
+00e1  74 d7                    je read
+00e3  3c 30                    cmp al,0x30
+00e5  72 58                    jb invalid
+00e7  3c 39                    cmp al,0x39
+00e9  76 0e                    jbe digit
+00eb  0c 20                    or al,0x20
+00ed  3c 61                    cmp al,0x61
+00ef  72 4e                    jb invalid
+00f1  3c 66                    cmp al,0x66
+00f3  77 4a                    ja invalid
+00f5  2c 57                    sub al,0x57
+00f7  eb 02                    jmp nibble
+digit:
+00f9  2c 30                    sub al,0x30
+nibble:
+00fb  41 83 fc ff              cmp r12d,-1
+00ff  75 05                    jne pair
+0101  41 89 c4                 mov r12d,eax
+0104  eb b4                    jmp read
+pair:
+0106  41 c1 e4 04              shl r12d,4
+010a  44 09 e0                 or eax,r12d
+010d  88 04 24                 mov byte [rsp],al
+0110  41 bc ff ff ff ff        mov r12d,-1
+0116  b8 01 00 00 00           mov eax,1
+011b  bf 01 00 00 00           mov edi,1
+0120  48 89 e6                 mov rsi,rsp
+0123  ba 01 00 00 00           mov edx,1
+0128  0f 05                    syscall (write)
+012a  48 83 f8 01              cmp rax,1
+012e  75 16                    jne io_error
+0130  e9 85 ff ff ff           jmp read
+eof:
+0135  41 83 fc ff              cmp r12d,-1
+0139  75 04                    jne invalid
+013b  31 ff                    xor edi,edi
+013d  eb 0c                    jmp exit
+invalid:
+013f  bf 02 00 00 00           mov edi,2
+0144  eb 05                    jmp exit
+io_error:
+0146  bf 01 00 00 00           mov edi,1
+exit:
+014b  b8 3c 00 00 00           mov eax,60
+0150  0f 05                    syscall (exit)
