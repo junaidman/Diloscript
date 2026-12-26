@@ -1,10 +1,10 @@
-module filter;
+unit filter;
 
-permit {}
-
-fn on_request(request: &Request) -> Action {
-    if request.is_tracker {
-        return Action.Block;
-    }
-    return Action.Allow;
-}
+// The caller supplies the tracker flag. True means block.
+routine on_request(marked of bool) returns bool
+    when marked then
+        give true;
+    otherwise
+        give false;
+    end
+end

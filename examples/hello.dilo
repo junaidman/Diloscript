@@ -1,13 +1,7 @@
-module hello;
+unit hello;
+access stdout.write;
 
-import std.io;
-
-permit {
-    console.write;
-}
-
-fn main() -> i32 {
-    let name: String = "Diloscript";
-    io.println(name);
-    return 0;
-}
+entry main returns i32
+    stdout.write("Hello, world!\n");
+    give 0;
+end

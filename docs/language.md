@@ -1,51 +1,64 @@
-# Reading the draft language
+# Language notes
 
-[Project overview](../README.md) · [Grammar](../grammar/diloscript.ebnf) · [Feature plan](features.md)
+[Grammar](../grammar/diloscript.ebnf) · [Compiler notes](bootstrap.md)
 
-The [starter grammar](../grammar/diloscript.ebnf) covers four examples. It describes which tokens can appear together. Type checking, permissions and runtime behaviour are separate design work. The extension is `.dilo`.
+This document describes draft 0.1. The grammar is not a compiler. It defines the shape of source code; the rules for accepting and executing programs still need implementation.
 
-## Reading a file
+## Units and access
 
-1. Name the module. Dots separate path components.
-2. Import libraries. Importing a name gives the module no extra privileges.
-3. Declare a single `permit` block. An empty block asks for no host services.
-4. Define functions with `fn`, typed parameters, an explicit return type and braces. End simple statements with a semicolon.
+A file begins with `unit` followed by its name. It may declare external operations with `access`. A file with no access declarations requests none.
 
-## Tokens
+```text
+unit hello;
+access stdout.write;
 
-Source files use UTF-8. The starter grammar recognises the following lexical tokens.
+entry main returns i32
+    stdout.write("Hello, world!\n");
+    give 0;
+end
+```
 
-| Token | Rule |
+There is at most one entry point in a unit. Library units contain routines instead. The entry point in the first executable subset takes no arguments and returns an `i32` status code.
+
+An access declaration is a request, not a grant from the operating system or host. A future checker will reject undeclared operations; the host must enforce the actual boundary.
+
+## Values and routines
+
+```text
+routine square(n of i64) returns i64
+    bind result of i64 = n * n;
+    give result;
+end
+
+entry main returns i32
+    vary counter of i64 = 10;
+    counter = square(counter);
+    give 0;
+end
+```
+
+`bind` introduces an immutable binding and `vary` introduces a mutable one. Both declare a type with `of`. Assignment changes an existing mutable binding. Routine signatures specify a result after `returns`; `give` returns from the routine. A void routine may use `give;` or reach the end of its body.
+
+A conditional uses `when ... then`, optionally followed by `otherwise`, and ends with `end`. Conditions must be Boolean. Non-void routines must return a value on every reachable path.
+
+The initial types are signed and unsigned fixed-width integers, `bool`, `text` and `void`. Decimal integer literals take their type from context; a checker must reject out-of-range values. Arithmetic has the precedence shown in the grammar. Overflow, division by zero and narrowing conversions need explicit rules before native code generation. General-purpose inference, borrowing syntax, collections and generic declarations are not part of the initial subset.
+
+## Lexical rules
+
+Files use UTF-8. Identifiers start with an ASCII letter or underscore and continue with ASCII letters, digits or underscores. Names are case-sensitive. Reserved words cannot be identifiers.
+
+Integer tokens contain one or more decimal digits. A minus sign is a separate unary operator. Strings use double quotes, cannot span a physical line, and support `\\`, `\"`, `\n`, `\r` and `\t` escapes. A double slash outside a string starts a comment through the end of a line. Whitespace outside strings separates tokens but indentation has no grammatical meaning. Read two-character operators before their single-character prefixes.
+
+Reserved words: `unit`, `access`, `routine`, `entry`, `of`, `returns`, `bind`, `vary`, `give`, `when`, `then`, `otherwise`, `end`, `not`, `true`, `false`.
+
+## Examples
+
+| File | Expected behaviour once implemented |
 | --- | --- |
-| `Identifier` | ASCII letter or underscore followed by zero or more ASCII letters, digits or underscores. Case matters. Reserved words are excluded. |
-| `Integer` | One or more decimal digits, without a sign or separators. |
-| `StringLiteral` | Text between double quotes on one line. No escapes or embedded double quotes in this first subset. |
+| [hello.dilo](../examples/hello.dilo) | Print Hello, world! and exit with status zero. |
+| [square.dilo](../examples/square.dilo) | Compute 100 using a routine and mutable binding; exit with zero. |
+| [filter.dilo](../examples/filter.dilo) | Return true when a supplied flag says to block a request. |
+| [reject-network.dilo](../examples/reject-network.dilo) | Reject an undeclared network operation. |
+| [reject-secret.dilo](../examples/reject-secret.dilo) | Reject an attempt to print a secret value. |
 
-The reserved words are `module`, `import`, `permit`, `fn`, `let`, `mut`, `if`, `else`, `return`, `true` and `false`. Whitespace outside strings separates tokens. A double slash outside a string starts a comment through the end of the line. Read `->` as one token. A nested generic closes one `>` at a time.
-
-In the grammar, commas join elements, square brackets enclose an optional part, braces repeat zero or more times and a vertical bar separates alternatives. Quoted punctuation is literal.
-
-## Proposed meaning
-
-- `let` binds a value once. `mut` marks a mutable binding. Assignment syntax is future work.
-- `&T` borrows an existing value for reading. `&mut T` requests an exclusive borrow. A borrow must end before its owner is destroyed.
-- Parameter and return types are explicit. A local binding may omit a type when it can be inferred.
-- `if` takes a Boolean condition. A function with a non-`void` return type must return a value on every reachable path.
-- For these examples, the host provides a `Request` with a Boolean field named `is_tracker` and an `Action` enum with `Allow` and `Block` variants.
-- An imported function can require a grant. The compiler would check declared needs, and the host would check actual access. The proposed `net.send` demonstration uses a fixed URL so a missing grant is apparent before execution.
-- `Secret<T>` is a type with no ordinary display operation. Borrowing a secret does not remove that restriction.
-
-## Example expectations
-
-All four files are syntactically valid. The last two illustrate errors that a future checker should report.
-
-| File | Intended result |
-| --- | --- |
-| [hello.dilo](../examples/hello.dilo) | Print `Diloscript` and return zero when the host grants console output. |
-| [filter.dilo](../examples/filter.dilo) | Return `Block` for a marked request and `Allow` otherwise. No network or storage calls. |
-| [reject-secret.dilo](../examples/reject-secret.dilo) | Reject the attempt to print a borrowed secret even though console output is permitted. |
-| [reject-network.dilo](../examples/reject-network.dilo) | Reject the send operation because the module requested no network access. |
-
-## Where the grammar ends
-
-The broader design includes ownership transfer, assignment, integer operations, loops, structs, enums, traits, generics on functions, pattern matching, attributes, async functions and error propagation. These need separate grammar changes and examples. The subset already allows generic type references such as `Secret<String>`. It does not declare those types.
+The last two are future semantic tests, not programs that can be run today. External network operations and secret types remain library and checker design work, even though their calls and type references have grammar.

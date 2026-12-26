@@ -1,10 +1,7 @@
-module example;
+unit reject_network;
 
-import std.net;
-
-permit {}
-
-fn sync() -> void {
-    // Expected permission error. The package has no network grant.
-    net.send("https://example.com", "hello");
-}
+// Future negative semantic test: no access declaration for network.send.
+routine sync() returns void
+    network.send("https://example.com", "hello");
+    give;
+end

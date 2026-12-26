@@ -1,0 +1,16 @@
+unit square_example;
+
+routine square(n of i64) returns i64
+    bind result of i64 = n * n;
+    give result;
+end
+
+entry main returns i32
+    vary counter of i64 = 10;
+    counter = square(counter);
+    when counter == 100 then
+        give 0;
+    otherwise
+        give 1;
+    end
+end

@@ -1,35 +1,35 @@
-# Roadmap and acceptance tests
+# Roadmap
 
-[Feature plan](features.md) · [How to contribute](../CONTRIBUTING.md)
+[Language](language.md) · [Bootstrap](bootstrap.md) · [Features](features.md)
 
-The project is in design. The version numbers below describe proposed milestones. They are not release dates or available downloads.
+These milestones describe work, not release dates.
 
-| Target | Work | Evidence needed |
+| Milestone | Work | Check before moving on |
 | --- | --- | --- |
-| 0.1 | Lexer, parser, functions, variables and basic types | Parse the examples, reject malformed inputs and report line and column numbers. |
-| 0.2 | Native compilation and control flow | Compile a small program and exercise both branches of a conditional on a documented target. |
-| 0.3 | Ownership, borrows and resource cleanup | Accept valid borrows, reject stale ones and measure allocations through a counting allocator. |
-| 0.4 | Structs, enums, traits and generics | Express the request and action types in Diloscript and reject a missing match case. |
-| 0.5 | Core library, package manager and testing | Resolve a locked project and rebuild it offline from a clean checkout and cached dependencies. |
-| 0.6 | Secrets, local data and permissions | Reject both negative examples and demonstrate that an ungranted host operation is denied at runtime. |
-| 0.7 | Async tasks and resource accounting | Show cancellation, cleanup and a shared budget that holds when work is split between tasks. |
-| 0.8 | WebAssembly and Android integration | Exercise a test callback across a host boundary and document failure behaviour. |
-| 0.9 | Dilobra integration trial | Publish the benchmark below and the results of an independent design review. |
-| 1.0 | Stable language specification and supported toolchain | Publish a conformance suite, supported targets, compatibility policy, security model and upgrade guide. |
+| Design | Core grammar, type rules, bootstrap architecture | Examples and rejected cases documented; first target selected. |
+| 0.1 | Minimal seed and native compilation subset | Produce a binary that prints text and exits correctly; reject malformed input. |
+| 0.2 | First compiler in Diloscript | Compile routines, bindings, arithmetic and conditionals; test both conditional paths. |
+| 0.3 | Self-hosting | Compile the compiler's own source with the previous stage and run its test suite; verify reproducibility where applicable. |
+| 0.4 | Memory model | Check valid and invalid ownership, sharing and lifetime cases; measure memory use. |
+| 0.5 | Types, library and build tooling | Add data types, errors, collections and offline project builds. |
+| 0.6 | Access and private data | Reject undeclared operations and secret exposure; demonstrate host enforcement. |
+| 0.7 | Concurrency and resource limits | Test cancellation, cleanup and shared budgets. |
+| 0.8 | Additional targets | Validate native backends, ABI, WebAssembly and Android integration. |
+| 0.9 | Integration and benchmarks | Publish reproducible performance and safety results. |
+| 1.0 | Stable specification | Publish conformance tests, supported targets, compatibility and security notes. |
 
-## First benchmark
+## Measurements
 
-Use a fixed set of synthetic requests with no personal browsing history. Implement the same decision in Diloscript, Rust and Kotlin. Start with a precomputed tracker flag to isolate call overhead. Run a second experiment with identical filtering rules in each version to measure actual work.
+Compare equivalent programs only after their outputs agree. Record the target, build options, input, warm-up, iteration count, cold start, latency, throughput, allocations, peak memory and binary size. For Android integration, measure foreign interface overhead separately. Use synthetic data; do not use personal browsing history.
 
-1. Check every output against the same expected allow and block decisions before timing anything.
-2. Record device, OS, compiler versions, build flags, input size, warm-up and iteration counts.
-3. Report cold start, median and 95th-percentile latency, throughput, allocation counts, peak process memory and binary size.
-4. Measure the host bridge separately. Repeat with an exhausted memory budget and record whether the browser remains responsive.
-5. Publish raw measurements, test code and regressions. Treat any difference in correctness as a failed comparison.
+If memory or speed targets are missed, publish the result and investigate it instead of changing the benchmark.
 
-## Decisions still open
+## Open decisions
 
-- Should a denied grant prevent loading a module or fail only the affected operation?
-- Which transformations, if any, can remove a local-only classification?
-- How should a host account for buffers borrowed across a native call?
-- Which implementation belongs in the first milestone after the parser, a small interpreter for conformance tests or direct code generation?
+- First host, target instruction set, ABI and bootstrap seed format.
+- Integer overflow and conversion behaviour.
+- Ownership, borrowing and lifetime notation.
+- How access requests are passed to dependencies and enforced by a host.
+- When a protected value may be declassified.
+
+We will settle these as the corresponding implementation approaches.

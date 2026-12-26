@@ -1,21 +1,30 @@
-(* Diloscript design draft. Quoted strings are literals. *)
-(* Commas concatenate, | selects, [] is optional, {} repeats. *)
-(* Identifier, Integer, StringLiteral are lexical tokens in docs/language.md. *)
+(* Diloscript, draft 0.1. Lexical rules are in docs/language.md. *)
+(* Commas join elements, | separates alternatives, [] is optional, {} repeats. *)
 
-Program     = "module", Path, ";", { Import }, Permissions, Function, { Function } ;
-Import      = "import", Path, ";" ;
-Permissions = "permit", "{", { Grant }, "}" ;
-Grant       = Path, [ "(", StringLiteral, ")" ], ";" ;
-Function    = "fn", Identifier, "(", [ Parameters ], ")", "->", Type, Block ;
-Parameters  = Parameter, { ",", Parameter } ;
-Parameter   = Identifier, ":", Type ;
-Type        = [ "&", [ "mut" ] ], Path, [ "<", Type, { ",", Type }, ">" ] ;
-Block       = "{", { Statement }, "}" ;
-Statement   = Binding | Branch | Return | Call, ";" ;
-Binding     = ( "let" | "mut" ), Identifier, [ ":", Type ], "=", Expression, ";" ;
-Branch      = "if", Expression, Block, [ "else", Block ] ;
-Return      = "return", [ Expression ], ";" ;
-Expression  = Integer | StringLiteral | "true" | "false" | Path, [ Arguments ] ;
-Call        = Path, Arguments ;
-Arguments   = "(", [ Expression, { ",", Expression } ], ")" ;
-Path        = Identifier, { ".", Identifier } ;
+Program        = Unit, { Access }, ( Entry | Routine, { Routine }, [ Entry ] ) ;
+Unit           = "unit", Path, ";" ;
+Access         = "access", Path, [ "(", StringLiteral, ")" ], ";" ;
+
+Routine        = "routine", Identifier, "(", [ Parameters ], ")", "returns", Type, Body, "end" ;
+Entry          = "entry", Identifier, "returns", Type, Body, "end" ;
+Parameters     = Parameter, { ",", Parameter } ;
+Parameter      = Identifier, "of", Type ;
+Type           = Path, [ "<", Type, { ",", Type }, ">" ] ;
+
+Body           = { Statement } ;
+Statement      = Binding | Assignment | Branch | Give | Call, ";" ;
+Binding        = ( "bind" | "vary" ), Identifier, "of", Type, "=", Expression, ";" ;
+Assignment     = Identifier, "=", Expression, ";" ;
+Branch         = "when", Expression, "then", Body, [ "otherwise", Body ], "end" ;
+Give           = "give", [ Expression ], ";" ;
+
+Expression     = Equality ;
+Equality       = Comparison, { ( "==" | "!=" ), Comparison } ;
+Comparison     = Sum, { ( "<" | "<=" | ">" | ">=" ), Sum } ;
+Sum            = Product, { ( "+" | "-" ), Product } ;
+Product        = Unary, { ( "*" | "/" | "%" ), Unary } ;
+Unary          = ( "-" | "not" ), Unary | Primary ;
+Primary        = Integer | StringLiteral | "true" | "false" | Path, [ Arguments ] | "(", Expression, ")" ;
+Call           = Path, Arguments ;
+Arguments      = "(", [ Expression, { ",", Expression } ], ")" ;
+Path           = Identifier, { ".", Identifier } ;
