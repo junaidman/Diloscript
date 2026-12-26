@@ -1,0 +1,33 @@
+# Linux x86-64 ELF file header and program headers.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # file offset 0x0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # file offset 0x0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # file offset 0x0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # file offset 0x0050
+06 01 00 00 00 00 00 00 06 01 00 00 00 00 00 00 # file offset 0x0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # file offset 0x0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # file offset 0x00a0
+
+# entry:
+b8 01 00 00 00                # 00b0  mov eax,1
+bf 01 00 00 00                # 00b5  mov edi,1
+48 8d 35 24 00 00 00          # 00ba  lea rsi,[rip+disp32] ; address of message
+ba 21 00 00 00                # 00c1  mov edx,33
+0f 05                         # 00c6  syscall write
+48 83 f8 21                   # 00c8  cmp rax,message length
+0f 85 07 00 00 00             # 00cc  jne error
+31 ff                         # 00d2  xor edi,edi
+e9 05 00 00 00                # 00d4  jmp exit
+
+# error:
+bf 01 00 00 00                # 00d9  mov edi,1
+
+# exit:
+b8 3c 00 00 00                # 00de  mov eax,60
+0f 05                         # 00e3  syscall exit
+
+# message:
+48 65 6c 6c 6f 20 66 72 6f 6d 20 44 69 6c 6f 73 63 72 69 70 74 20 62 6f 6f 74 73 74 72 61 70 21 0a # 00e5  message bytes

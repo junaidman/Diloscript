@@ -1,0 +1,111 @@
+# Linux x86-64 ELF file header and program headers.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # file offset 0x0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # file offset 0x0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # file offset 0x0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # file offset 0x0050
+dd 01 00 00 00 00 00 00 dd 01 00 00 00 00 00 00 # file offset 0x0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # file offset 0x0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # file offset 0x0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # file offset 0x00a0
+
+# entry:
+48 83 ec 10                   # 00b0  sub rsp,16
+41 bc ff ff ff ff             # 00b4  mov r12d,-1 ; no pending nibble
+45 31 ed                      # 00ba  xor r13d,r13d ; not in comment
+
+# read:
+31 c0                         # 00bd  xor eax,eax
+31 ff                         # 00bf  xor edi,edi
+48 89 e6                      # 00c1  mov rsi,rsp
+ba 01 00 00 00                # 00c4  mov edx,1
+0f 05                         # 00c9  syscall read
+48 83 f8 fc                   # 00cb  cmp rax,-4 ; EINTR
+0f 84 e8 ff ff ff             # 00cf  je read
+48 85 c0                      # 00d5  test rax,rax
+0f 84 d8 00 00 00             # 00d8  je eof
+0f 88 ed 00 00 00             # 00de  js io_error
+0f b6 04 24                   # 00e4  movzx eax,byte [rsp]
+45 85 ed                      # 00e8  test r13d,r13d
+0f 85 ad 00 00 00             # 00eb  jne comment
+3c 23                         # 00f1  cmp al,0x23
+0f 84 9a 00 00 00             # 00f3  je start_comment
+3c 20                         # 00f9  cmp al,space
+0f 84 bc ff ff ff             # 00fb  je read
+3c 09                         # 0101  cmp al,tab
+0f 84 b4 ff ff ff             # 0103  je read
+3c 0a                         # 0109  cmp al,LF
+0f 84 ac ff ff ff             # 010b  je read
+3c 0d                         # 0111  cmp al,CR
+0f 84 a4 ff ff ff             # 0113  je read
+3c 30                         # 0119  cmp al,0x30
+0f 82 a6 00 00 00             # 011b  jb invalid
+3c 39                         # 0121  cmp al,0x39
+0f 86 19 00 00 00             # 0123  jbe digit
+0c 20                         # 0129  or al,0x20
+3c 61                         # 012b  cmp al,0x61
+0f 82 94 00 00 00             # 012d  jb invalid
+3c 66                         # 0133  cmp al,0x66
+0f 87 8c 00 00 00             # 0135  ja invalid
+2c 57                         # 013b  sub al,0x57
+e9 02 00 00 00                # 013d  jmp nibble
+
+# digit:
+2c 30                         # 0142  sub al,0x30
+
+# nibble:
+41 83 fc ff                   # 0144  cmp r12d,-1
+0f 85 08 00 00 00             # 0148  jne pair
+41 89 c4                      # 014e  mov r12d,eax
+e9 67 ff ff ff                # 0151  jmp read
+
+# pair:
+41 c1 e4 04                   # 0156  shl r12d,4
+44 09 e0                      # 015a  or eax,r12d
+88 04 24                      # 015d  mov byte [rsp],al
+41 bc ff ff ff ff             # 0160  mov r12d,-1
+
+# write:
+b8 01 00 00 00                # 0166  mov eax,1
+bf 01 00 00 00                # 016b  mov edi,1
+48 89 e6                      # 0170  mov rsi,rsp
+ba 01 00 00 00                # 0173  mov edx,1
+0f 05                         # 0178  syscall write
+48 83 f8 fc                   # 017a  cmp rax,-4
+0f 84 e2 ff ff ff             # 017e  je write
+48 83 f8 01                   # 0184  cmp rax,1
+0f 85 43 00 00 00             # 0188  jne io_error
+e9 2a ff ff ff                # 018e  jmp read
+
+# start_comment:
+41 bd 01 00 00 00             # 0193  mov r13d,1
+e9 1f ff ff ff                # 0199  jmp read
+
+# comment:
+3c 0a                         # 019e  cmp al,LF
+0f 84 08 00 00 00             # 01a0  je end_comment
+3c 0d                         # 01a6  cmp al,CR
+0f 85 0f ff ff ff             # 01a8  jne read
+
+# end_comment:
+45 31 ed                      # 01ae  xor r13d,r13d
+e9 07 ff ff ff                # 01b1  jmp read
+
+# eof:
+41 83 fc ff                   # 01b6  cmp r12d,-1
+0f 85 07 00 00 00             # 01ba  jne invalid
+31 ff                         # 01c0  xor edi,edi
+e9 0f 00 00 00                # 01c2  jmp exit
+
+# invalid:
+bf 02 00 00 00                # 01c7  mov edi,2
+e9 05 00 00 00                # 01cc  jmp exit
+
+# io_error:
+bf 01 00 00 00                # 01d1  mov edi,1
+
+# exit:
+b8 3c 00 00 00                # 01d6  mov eax,60
+0f 05                         # 01db  syscall exit
