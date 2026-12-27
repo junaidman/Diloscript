@@ -1,0 +1,348 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+run_bin() {
+    if [ -n "${RUNNER:-}" ]; then
+        "$RUNNER" "$@"
+    else
+        "$@"
+    fi
+}
+
+# Reproducible build from committed hex0.elf through all stages to dilocc0.
+cp bootstrap/experiments/x86_64-linux/hex0.elf "$tmp/hex0"
+chmod +x "$tmp/hex0"
+run_bin "$tmp/hex0" < bootstrap/experiments/x86_64-linux/hex0c.hex > "$tmp/hex0c"
+chmod +x "$tmp/hex0c"
+run_bin "$tmp/hex0c" < bootstrap/experiments/x86_64-linux/hex1.hexsrc > "$tmp/hex1"
+chmod +x "$tmp/hex1"
+run_bin "$tmp/hex1" < bootstrap/experiments/x86_64-linux/hex2.hexsrc > "$tmp/hex2"
+chmod +x "$tmp/hex2"
+run_bin "$tmp/hex2" < bootstrap/experiments/x86_64-linux/hex3.hexsrc > "$tmp/hex3"
+chmod +x "$tmp/hex3"
+run_bin "$tmp/hex3" < bootstrap/experiments/x86_64-linux/hex4.hexsrc > "$tmp/hex4"
+chmod +x "$tmp/hex4"
+run_bin "$tmp/hex4" < bootstrap/dilocc0/dilocc0.hex4src > "$tmp/dilocc0"
+chmod +x "$tmp/dilocc0"
+
+cc="$tmp/dilocc0"
+count=0
+
+# compile_and_run <expected_exit> <expected_stdout_file>
+compile_and_run() {
+    exp_rc=$1
+    exp_out=$2
+    run_bin "$cc" < "$tmp/src.dilo" > "$tmp/prog" 2> "$tmp/err"
+    [ ! -s "$tmp/err" ]
+    chmod +x "$tmp/prog"
+    rc=0
+    run_bin "$tmp/prog" > "$tmp/out" || rc=$?
+    if [ "$rc" -ne "$exp_rc" ]; then
+        printf 'FAIL run rc: expected %s got %s for:\n' "$exp_rc" "$rc" >&2
+        cat "$tmp/src.dilo" >&2
+        exit 1
+    fi
+    if ! cmp "$exp_out" "$tmp/out"; then
+        printf 'FAIL stdout mismatch for:\n' >&2
+        cat "$tmp/src.dilo" >&2
+        exit 1
+    fi
+    count=$((count+1))
+}
+
+# expect_err <expected_exit> <substring_in_stderr>
+expect_err() {
+    exp_rc=$1
+    needle=$2
+    rc=0
+    run_bin "$cc" < "$tmp/src.dilo" > "$tmp/prog" 2> "$tmp/err" || rc=$?
+    if [ "$rc" -ne "$exp_rc" ]; then
+        printf 'FAIL compile rc: expected %s got %s (stderr=%s) for:\n' "$exp_rc" "$rc" "$(cat "$tmp/err")" >&2
+        cat "$tmp/src.dilo" >&2
+        exit 1
+    fi
+    if [ -s "$tmp/prog" ]; then
+        printf 'FAIL non-empty stdout on compile error for:\n' >&2
+        cat "$tmp/src.dilo" >&2
+        exit 1
+    fi
+    if ! grep -qF "$needle" "$tmp/err"; then
+        printf 'FAIL stderr missing %s (got: %s)\n' "$needle" "$(cat "$tmp/err")" >&2
+        exit 1
+    fi
+    count=$((count+1))
+}
+
+# 1. Unmodified repository example: examples/hello.dilo.
+cp examples/hello.dilo "$tmp/src.dilo"
+printf 'Hello, world!\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# 2. Determinism: compiling hello.dilo twice produces byte-identical output.
+run_bin "$cc" < examples/hello.dilo > "$tmp/hello_a"
+run_bin "$cc" < examples/hello.dilo > "$tmp/hello_b"
+cmp "$tmp/hello_a" "$tmp/hello_b"
+count=$((count+1))
+
+# 3. Different unit/entry names, comments (incl. trailing comment w/o NL), escapes, empty write, exit status.
+printf 'unit app.demo_1;\naccess stdout.write;\n// line comment\nentry run_it returns i32\n  stdout.write("");\n  stdout.write("A\\tB\\n");\n  stdout.write("\\"C\\\\D\\r\\n");\n  give 42;\nend // eof' > "$tmp/src.dilo"
+printf 'A\tB\n"C\\D\r\n' > "$tmp/expected"
+compile_and_run 42 "$tmp/expected"
+
+# 4. No access declaration allowed when stdout.write is not called.
+cat > "$tmp/src.dilo" <<'EOF'
+unit quiet;
+entry main returns i32
+    give 7;
+end
+EOF
+: > "$tmp/expected"
+compile_and_run 7 "$tmp/expected"
+
+# 5. Low 8 bits of i32 return value exposed as Linux process exit status (256 -> 0, 257 -> 1, -1 -> 255).
+for spec in '256:0' '257:1' '-1:255' '2147483647:255'; do
+    expr=${spec%%:*}
+    want=${spec#*:}
+    printf 'unit exit_bits;\nentry main returns i32 give %s; end\n' "$expr" > "$tmp/src.dilo"
+    compile_and_run "$want" "$tmp/expected"
+done
+
+# 6. bind, vary, assignment, precedence, left-associativity, unary minus and parentheses.
+cat > "$tmp/src.dilo" <<'EOF'
+unit arith;
+access stdout.write;
+entry main returns i32
+    bind a of i32 = 2 + 3 * 4;
+    vary b of i32 = (2 + 3) * 4 - 1;
+    b = b - a + (-2);
+    vary c of i32 = 10 - 3 - 2;
+    c = c * 2;
+    bind d of i32 = --5;
+    when a == 14 then stdout.write("a"); end
+    when b == 3 then stdout.write("b"); end
+    when c == 10 then stdout.write("c"); end
+    when d == 5 then stdout.write("d"); end
+    give a + b + c + d;
+end
+EOF
+printf 'abcd' > "$tmp/expected"
+compile_and_run 32 "$tmp/expected"
+
+# 7. All six integer comparisons (true and false paths), true/false literals, not, nested when/otherwise.
+cat > "$tmp/src.dilo" <<'EOF'
+unit conds;
+access stdout.write;
+entry main returns i32
+    bind x of i32 = 5;
+    bind y of i32 = 10;
+    bind z of i32 = 5;
+    when x == z then stdout.write("1"); otherwise stdout.write("X"); end
+    when x == y then stdout.write("X"); otherwise stdout.write("2"); end
+    when x != y then stdout.write("3"); otherwise stdout.write("X"); end
+    when x != z then stdout.write("X"); otherwise stdout.write("4"); end
+    when x < y then stdout.write("5"); otherwise stdout.write("X"); end
+    when x < z then stdout.write("X"); otherwise stdout.write("6"); end
+    when x <= z then stdout.write("7"); otherwise stdout.write("X"); end
+    when y <= x then stdout.write("X"); otherwise stdout.write("8"); end
+    when y > x then stdout.write("9"); otherwise stdout.write("X"); end
+    when x > z then stdout.write("X"); otherwise stdout.write("A"); end
+    when y >= x then stdout.write("B"); otherwise stdout.write("X"); end
+    when x >= y then stdout.write("X"); otherwise stdout.write("C"); end
+    when -1 < 0 then stdout.write("D"); otherwise stdout.write("X"); end
+    when true then stdout.write("E"); otherwise stdout.write("X"); end
+    when false then stdout.write("X"); otherwise stdout.write("F"); end
+    when not false then stdout.write("G"); otherwise stdout.write("X"); end
+    when not (x == y) then
+        when x < y then
+            give 0;
+        otherwise
+            give 91;
+        end
+    otherwise
+        give 92;
+    end
+end
+EOF
+printf '123456789ABCDEFG' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# 8. Exactly 64 local variables accepted; 65th rejected.
+{
+    printf 'unit vars64;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 64 ]; do
+        printf '  bind v%d of i32 = %d;\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf '  give v0 + v63;\nend\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 63 "$tmp/expected"
+
+{
+    printf 'unit vars65;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 65 ]; do
+        printf '  bind v%d of i32 = %d;\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf '  give 0;\nend\n'
+} > "$tmp/src.dilo"
+expect_err 2 'too many variables'
+
+# 9. Compiled binary reports write error with exit status 1.
+run_bin "$cc" < examples/hello.dilo > "$tmp/hello_err"
+chmod +x "$tmp/hello_err"
+rc=0
+run_bin "$tmp/hello_err" 1</dev/null || rc=$?
+[ "$rc" -eq 1 ]
+count=$((count+1))
+
+# 10. Negative semantic, access, type, lexical and syntax checks (empty stdout, stderr diagnostic, exit 2).
+printf 'unit no_acc;\nentry main returns i32\n  stdout.write("hi");\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '3:10: error: undeclared access stdout.write'
+
+printf 'unit bad_acc;\naccess network.send;\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported access declaration'
+
+printf 'unit dup_acc;\naccess stdout.write;\naccess stdout.write;\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate access stdout.write'
+
+printf 'unit bad_call;\naccess stdout.write;\nentry main returns i32\n  stderr.write("x");\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+
+printf 'unit bad_ret;\nentry main returns i64 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported type'
+
+printf 'unit bad_bind_type;\nentry main returns i32 bind x of i64 = 1; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported type'
+
+printf 'unit immut;\nentry main returns i32 bind x of i32 = 1; x = 2; give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot assign to immutable binding'
+
+printf 'unit dup_var;\nentry main returns i32 bind x of i32 = 1; vary x of i32 = 2; give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate variable declaration'
+
+printf 'unit self_ref;\nentry main returns i32 bind x of i32 = x; give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+
+printf 'unit undef_var;\nentry main returns i32 give y; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+
+printf 'unit undef_assign;\nentry main returns i32 y = 1; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+
+printf 'unit cond_i32;\nentry main returns i32 when 1 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+
+printf 'unit bind_bool;\nentry main returns i32 bind x of i32 = 1 < 2; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected i32'
+
+printf 'unit give_bool;\nentry main returns i32 give true; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected i32'
+
+printf 'unit neg_bool;\nentry main returns i32 when -true then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected i32'
+
+printf 'unit not_i32;\nentry main returns i32 when not 1 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+
+printf 'unit cmp_chain;\nentry main returns i32 when 1 == 2 == 3 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected i32'
+
+printf 'unit no_give;\nentry main returns i32 bind x of i32 = 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'missing give statement'
+
+printf 'unit partial_give;\nentry main returns i32 when 1 == 1 then give 0; end end\n' > "$tmp/src.dilo"
+expect_err 2 'missing give statement'
+
+printf 'unit partial_else;\nentry main returns i32 when 1 == 1 then give 0; otherwise end end\n' > "$tmp/src.dilo"
+expect_err 2 'missing give statement'
+
+printf 'unit no_entry;\n' > "$tmp/src.dilo"
+expect_err 2 "expected 'entry'"
+
+printf 'unit bad_end;\nentry main returns i32 give 0;\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected or unsupported statement'
+
+printf 'unit bad_when;\nentry main returns i32 when 1 == 1 then give 0;\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected or unsupported statement'
+
+printf 'unit div_op;\nentry main returns i32 give 10 / 2; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ';'"
+
+printf 'unit mod_op;\nentry main returns i32 give 10 %% 2; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ';'"
+
+printf 'unit trailing;\nentry main returns i32 give 0; end extra\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected trailing token'
+
+printf 'unit int_ovf;\nentry main returns i32 give 2147483648; end\n' > "$tmp/src.dilo"
+expect_err 2 'integer literal out of i32 range'
+
+printf 'unit bad_int;\nentry main returns i32 give 12abc; end\n' > "$tmp/src.dilo"
+expect_err 2 'malformed integer literal'
+
+printf 'unit bad_str;\naccess stdout.write;\nentry main returns i32 stdout.write("unterminated\n"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unterminated or invalid string literal'
+
+printf 'unit bad_esc;\naccess stdout.write;\nentry main returns i32 stdout.write("\\x"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'invalid escape sequence'
+
+printf 'unit bad_char;\nentry main returns i32 give @; end\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected character'
+
+printf 'unit bad_bang;\nentry main returns i32 give !; end\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected character'
+
+printf 'unit id_big;\nentry %s returns i32 give 0; end\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$tmp/src.dilo"
+expect_err 2 'identifier exceeds 48 bytes'
+
+# Missing unit keyword / empty input / NUL byte / CRLF support.
+: > "$tmp/src.dilo"
+expect_err 2 "expected 'unit'"
+
+printf 'unit nul;\000\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected character'
+
+printf 'unit crlf;\r\naccess stdout.write;\r\nentry main returns i32\r\n  stdout.write("ok\\n");\r\n  give 0;\r\nend\r\n' > "$tmp/src.dilo"
+printf 'ok\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Existing unsupported repository examples must fail cleanly with clear diagnostics.
+for ex in examples/square.dilo examples/filter.dilo examples/reject-network.dilo examples/reject-secret.dilo; do
+    cp "$ex" "$tmp/src.dilo"
+    expect_err 2 'routines are not supported yet'
+done
+
+# Input size boundary: > 65,536 bytes rejected.
+head -c 65537 /dev/zero | tr '\000' ' ' > "$tmp/src.dilo"
+expect_err 2 'input exceeds 65536 bytes'
+
+# Token count boundary: > 4,094 non-EOF tokens rejected.
+{
+    printf 'unit tok;\nentry main returns i32\n  give 1'
+    i=0
+    while [ "$i" -lt 2050 ]; do
+        printf '+1'
+        i=$((i+1))
+    done
+    printf ';\nend\n'
+} > "$tmp/src.dilo"
+expect_err 2 'too many tokens'
+
+# Compiler I/O errors exit 1.
+rc=0
+run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
+[ "$rc" -eq 1 ]; [ ! -s "$tmp/prog" ]
+count=$((count+1))
+rc=0
+run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
+[ "$rc" -eq 1 ]
+count=$((count+1))
+
+[ "$count" -eq 57 ]
+printf '%s/57 checks passed\n' "$count"
