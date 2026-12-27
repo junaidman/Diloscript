@@ -1,0 +1,556 @@
+unit dilo_lexer;
+access stdin.read;
+access stdout.write;
+access stderr.write;
+
+// Canonical binary token stream format ("DLT1", little-endian):
+//   Header (16 bytes):
+//     +0  4B  magic "DLT1"
+//     +4  u32 version (1)
+//     +8  u32 token_count (includes trailing TOK_EOF)
+//     +12 u32 str_pool_len (decoded string bytes following tokens)
+//   Token record (32 bytes each):
+//     +0  u32 kind (0=EOF, 1=IDENT, 2=KW, 3=INT, 4=STR, 5..21 punct/ops)
+//     +4  u32 line (1-based)
+//     +8  u32 col  (1-based byte column)
+//     +12 u32 src_off (0-based byte offset in source)
+//     +16 u32 src_len (raw byte length in source; 0 for EOF)
+//     +20 u32 aux (keyword id 0..17 for TOK_KW; else 0)
+//     +24 u32 val_lo (u64 mag low word for TOK_INT; pool off for TOK_STR)
+//     +28 u32 val_hi (u64 mag high word for TOK_INT; decoded len for TOK_STR)
+//   String pool: str_pool_len decoded bytes.
+
+routine digit_byte(d of i64) returns i32
+    when d == 0 then give 48; end
+    when d == 1 then give 49; end
+    when d == 2 then give 50; end
+    when d == 3 then give 51; end
+    when d == 4 then give 52; end
+    when d == 5 then give 53; end
+    when d == 6 then give 54; end
+    when d == 7 then give 55; end
+    when d == 8 then give 56; end
+    give 57;
+end
+
+routine byte_to_digit(b of i32) returns i64
+    when b == 48 then give 0; end
+    when b == 49 then give 1; end
+    when b == 50 then give 2; end
+    when b == 51 then give 3; end
+    when b == 52 then give 4; end
+    when b == 53 then give 5; end
+    when b == 54 then give 6; end
+    when b == 55 then give 7; end
+    when b == 56 then give 8; end
+    give 9;
+end
+
+routine write_u64_err(val of i64) returns void
+    bind rev of bytes = bytes.alloc(24);
+    bind out of bytes = bytes.alloc(24);
+    when val == 0 then
+        bytes.push_u8(out, 48);
+        stderr.write(bytes.freeze(out));
+        give;
+    end
+    vary v of i64 = val;
+    while v > 0 do
+        bytes.push_u8(rev, digit_byte(v % 10));
+        v = v / 10;
+    end
+    vary i of i64 = bytes.len(rev) - 1;
+    while i >= 0 do
+        bytes.push_u8(out, bytes.byte_at(rev, i));
+        i = i - 1;
+    end
+    stderr.write(bytes.freeze(out));
+end
+
+routine lex_error(line of i64, col of i64, msg of text) returns void
+    write_u64_err(line);
+    stderr.write(":");
+    write_u64_err(col);
+    stderr.write(": error: ");
+    stderr.write(msg);
+    stderr.write("\n");
+end
+
+routine is_digit(b of i32) returns bool
+    when b >= 48 then
+        when b <= 57 then give true; end
+    end
+    give false;
+end
+
+routine is_id_start(b of i32) returns bool
+    when b == 95 then give true; end
+    when b >= 65 then
+        when b <= 90 then give true; end
+    end
+    when b >= 97 then
+        when b <= 122 then give true; end
+    end
+    give false;
+end
+
+routine is_id_cont(b of i32) returns bool
+    when is_id_start(b) then give true; end
+    give is_digit(b);
+end
+
+routine lookup_kw(s of text) returns i64
+    when s == "unit" then give 0; end
+    when s == "access" then give 1; end
+    when s == "routine" then give 2; end
+    when s == "entry" then give 3; end
+    when s == "of" then give 4; end
+    when s == "returns" then give 5; end
+    when s == "bind" then give 6; end
+    when s == "vary" then give 7; end
+    when s == "give" then give 8; end
+    when s == "when" then give 9; end
+    when s == "then" then give 10; end
+    when s == "otherwise" then give 11; end
+    when s == "while" then give 12; end
+    when s == "do" then give 13; end
+    when s == "end" then give 14; end
+    when s == "not" then give 15; end
+    when s == "true" then give 16; end
+    when s == "false" then give 17; end
+    give -1;
+end
+
+routine punct_kind(b of i32) returns i64
+    when b == 59 then give 5; end
+    when b == 46 then give 6; end
+    when b == 44 then give 7; end
+    when b == 40 then give 8; end
+    when b == 41 then give 9; end
+    when b == 43 then give 17; end
+    when b == 45 then give 18; end
+    when b == 42 then give 19; end
+    when b == 37 then give 21; end
+    give -1;
+end
+
+routine emit_tok(toks of bytes, kind of i64, line of i64, col of i64, off of i64, slen of i64, aux of i64) returns bool
+    // Reserve the final 32-byte slot for TOK_EOF (max 16383 non-EOF tokens).
+    when bytes.cap(toks) - bytes.len(toks) < 64 then
+        lex_error(line, col, "too many tokens (max 16383)");
+        give false;
+    end
+    bytes.push_u32_le(toks, kind);
+    bytes.push_u32_le(toks, line);
+    bytes.push_u32_le(toks, col);
+    bytes.push_u32_le(toks, off);
+    bytes.push_u32_le(toks, slen);
+    bytes.push_u32_le(toks, aux);
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, 0);
+    give true;
+end
+
+routine emit_val_tok(toks of bytes, kind of i64, line of i64, col of i64, off of i64, slen of i64, lo of i64, hi of i64) returns bool
+    when bytes.cap(toks) - bytes.len(toks) < 64 then
+        lex_error(line, col, "too many tokens (max 16383)");
+        give false;
+    end
+    bytes.push_u32_le(toks, kind);
+    bytes.push_u32_le(toks, line);
+    bytes.push_u32_le(toks, col);
+    bytes.push_u32_le(toks, off);
+    bytes.push_u32_le(toks, slen);
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, lo);
+    bytes.push_u32_le(toks, hi);
+    give true;
+end
+
+routine lex_string(src of text, pos of i64, n of i64, line of i64, col of i64, toks of bytes, strpool of bytes) returns i64
+    bind pool_off of i64 = bytes.len(strpool);
+    vary p of i64 = pos + 1;
+    vary c of i64 = col + 1;
+    vary closed of bool = false;
+    vary scanning of bool = true;
+    while scanning do
+        when p >= n then
+            lex_error(line, col, "unterminated or invalid string literal");
+            give -1;
+        end
+        bind ch of i32 = text.byte_at(src, p);
+        when ch == 34 then
+            p = p + 1;
+            c = c + 1;
+            closed = true;
+            scanning = false;
+        otherwise
+            when ch < 32 then
+                lex_error(line, col, "unterminated or invalid string literal");
+                give -1;
+            end
+            vary out_b of i32 = ch;
+            when ch == 92 then
+                p = p + 1;
+                c = c + 1;
+                when p >= n then
+                    lex_error(line, col, "unterminated or invalid string literal");
+                    give -1;
+                end
+                bind ec of i32 = text.byte_at(src, p);
+                when ec == 110 then
+                    out_b = 10;
+                otherwise
+                    when ec == 114 then
+                        out_b = 13;
+                    otherwise
+                        when ec == 116 then
+                            out_b = 9;
+                        otherwise
+                            when ec == 92 then
+                                out_b = 92;
+                            otherwise
+                                when ec == 34 then
+                                    out_b = 34;
+                                otherwise
+                                    lex_error(line, c, "invalid escape sequence");
+                                    give -1;
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            when bytes.len(strpool) >= bytes.cap(strpool) then
+                lex_error(line, c, "string pool overflow (max 65536 bytes)");
+                give -1;
+            end
+            bytes.push_u8(strpool, out_b);
+            p = p + 1;
+            c = c + 1;
+        end
+    end
+    when not closed then
+        lex_error(line, col, "unterminated or invalid string literal");
+        give -1;
+    end
+    bind dec_len of i64 = bytes.len(strpool) - pool_off;
+    when not emit_val_tok(toks, 4, line, col, pos, p - pos, pool_off, dec_len) then
+        give -1;
+    end
+    give p;
+end
+
+routine lex_number(src of text, pos of i64, n of i64, line of i64, col of i64, toks of bytes) returns i64
+    vary p of i64 = pos;
+    vary mag of i64 = 0;
+    vary is_min64 of bool = false;
+    vary scanning of bool = true;
+    while scanning do
+        when p >= n then
+            scanning = false;
+        otherwise
+            bind ch of i32 = text.byte_at(src, p);
+            when is_digit(ch) then
+                bind d of i64 = byte_to_digit(ch);
+                when is_min64 then
+                    lex_error(line, col, "integer literal out of range");
+                    give -1;
+                end
+                when mag > 922337203685477580 then
+                    lex_error(line, col, "integer literal out of range");
+                    give -1;
+                end
+                when mag == 922337203685477580 then
+                    when d > 8 then
+                        lex_error(line, col, "integer literal out of range");
+                        give -1;
+                    end
+                    when d == 8 then
+                        is_min64 = true;
+                    otherwise
+                        mag = mag * 10 + d;
+                    end
+                otherwise
+                    mag = mag * 10 + d;
+                end
+                p = p + 1;
+            otherwise
+                when is_id_start(ch) then
+                    lex_error(line, col, "malformed integer literal");
+                    give -1;
+                end
+                scanning = false;
+            end
+        end
+    end
+    vary lo of i64 = 0;
+    vary hi of i64 = 0;
+    when is_min64 then
+        hi = 2147483648;
+    otherwise
+        lo = mag % 4294967296;
+        hi = mag / 4294967296;
+    end
+    when not emit_val_tok(toks, 3, line, col, pos, p - pos, lo, hi) then
+        give -1;
+    end
+    give p;
+end
+
+// Reusable lexer entry point: fills toks and strpool; returns false on error
+// after writing a source-positioned diagnostic to stderr.
+routine lex_source(src of text, toks of bytes, strpool of bytes) returns bool
+    bind n of i64 = text.len(src);
+    vary pos of i64 = 0;
+    vary line of i64 = 1;
+    vary col of i64 = 1;
+
+    while pos < n do
+        bind b of i32 = text.byte_at(src, pos);
+        vary handled of bool = false;
+
+        // Whitespace and line endings (LF, CR, CRLF).
+        when b == 32 then
+            pos = pos + 1;
+            col = col + 1;
+            handled = true;
+        end
+        when not handled then
+            when b == 9 then
+                pos = pos + 1;
+                col = col + 1;
+                handled = true;
+            end
+        end
+        when not handled then
+            when b == 10 then
+                pos = pos + 1;
+                line = line + 1;
+                col = 1;
+                handled = true;
+            end
+        end
+        when not handled then
+            when b == 13 then
+                pos = pos + 1;
+                when pos < n then
+                    when text.byte_at(src, pos) == 10 then
+                        pos = pos + 1;
+                    end
+                end
+                line = line + 1;
+                col = 1;
+                handled = true;
+            end
+        end
+
+        // Line comments (// ...) or division operator (/).
+        when not handled then
+            when b == 47 then
+                when pos + 1 < n then
+                    when text.byte_at(src, pos + 1) == 47 then
+                        pos = pos + 2;
+                        col = col + 2;
+                        vary cmt of bool = true;
+                        while cmt do
+                            when pos >= n then
+                                cmt = false;
+                            otherwise
+                                bind cc of i32 = text.byte_at(src, pos);
+                                when cc == 10 then
+                                    cmt = false;
+                                otherwise
+                                    when cc == 13 then
+                                        cmt = false;
+                                    otherwise
+                                        pos = pos + 1;
+                                        col = col + 1;
+                                    end
+                                end
+                            end
+                        end
+                        handled = true;
+                    end
+                end
+                when not handled then
+                    when not emit_tok(toks, 20, line, col, pos, 1, 0) then
+                        give false;
+                    end
+                    pos = pos + 1;
+                    col = col + 1;
+                    handled = true;
+                end
+            end
+        end
+
+        // String literal.
+        when not handled then
+            when b == 34 then
+                bind next_p of i64 = lex_string(src, pos, n, line, col, toks, strpool);
+                when next_p < 0 then give false; end
+                col = col + (next_p - pos);
+                pos = next_p;
+                handled = true;
+            end
+        end
+
+        // Decimal integer literal.
+        when not handled then
+            when is_digit(b) then
+                bind next_p of i64 = lex_number(src, pos, n, line, col, toks);
+                when next_p < 0 then give false; end
+                col = col + (next_p - pos);
+                pos = next_p;
+                handled = true;
+            end
+        end
+
+        // Identifier or keyword.
+        when not handled then
+            when is_id_start(b) then
+                bind start of i64 = pos;
+                pos = pos + 1;
+                vary id_scan of bool = true;
+                while id_scan do
+                    when pos >= n then
+                        id_scan = false;
+                    otherwise
+                        when is_id_cont(text.byte_at(src, pos)) then
+                            pos = pos + 1;
+                        otherwise
+                            id_scan = false;
+                        end
+                    end
+                end
+                bind id_len of i64 = pos - start;
+                when id_len > 48 then
+                    lex_error(line, col, "identifier exceeds 48 bytes");
+                    give false;
+                end
+                bind kw of i64 = lookup_kw(text.slice(src, start, pos));
+                when kw >= 0 then
+                    when not emit_tok(toks, 2, line, col, start, id_len, kw) then
+                        give false;
+                    end
+                otherwise
+                    when not emit_tok(toks, 1, line, col, start, id_len, 0) then
+                        give false;
+                    end
+                end
+                col = col + id_len;
+                handled = true;
+            end
+        end
+
+        // Compound and single-character operators/punctuation.
+        when not handled then
+            vary nxt of i32 = -1;
+            when pos + 1 < n then
+                nxt = text.byte_at(src, pos + 1);
+            end
+            when b == 61 then
+                when nxt == 61 then
+                    when not emit_tok(toks, 11, line, col, pos, 2, 0) then give false; end
+                    pos = pos + 2;
+                    col = col + 2;
+                otherwise
+                    when not emit_tok(toks, 10, line, col, pos, 1, 0) then give false; end
+                    pos = pos + 1;
+                    col = col + 1;
+                end
+                handled = true;
+            end
+            when not handled then
+                when b == 33 then
+                    when nxt == 61 then
+                        when not emit_tok(toks, 12, line, col, pos, 2, 0) then give false; end
+                        pos = pos + 2;
+                        col = col + 2;
+                        handled = true;
+                    otherwise
+                        lex_error(line, col, "unexpected character");
+                        give false;
+                    end
+                end
+            end
+            when not handled then
+                when b == 60 then
+                    when nxt == 61 then
+                        when not emit_tok(toks, 14, line, col, pos, 2, 0) then give false; end
+                        pos = pos + 2;
+                        col = col + 2;
+                    otherwise
+                        when not emit_tok(toks, 13, line, col, pos, 1, 0) then give false; end
+                        pos = pos + 1;
+                        col = col + 1;
+                    end
+                    handled = true;
+                end
+            end
+            when not handled then
+                when b == 62 then
+                    when nxt == 61 then
+                        when not emit_tok(toks, 16, line, col, pos, 2, 0) then give false; end
+                        pos = pos + 2;
+                        col = col + 2;
+                    otherwise
+                        when not emit_tok(toks, 15, line, col, pos, 1, 0) then give false; end
+                        pos = pos + 1;
+                        col = col + 1;
+                    end
+                    handled = true;
+                end
+            end
+            when not handled then
+                bind pk of i64 = punct_kind(b);
+                when pk >= 0 then
+                    when not emit_tok(toks, pk, line, col, pos, 1, 0) then give false; end
+                    pos = pos + 1;
+                    col = col + 1;
+                    handled = true;
+                end
+            end
+        end
+
+        when not handled then
+            lex_error(line, col, "unexpected character");
+            give false;
+        end
+    end
+
+    when bytes.cap(toks) - bytes.len(toks) < 32 then
+        lex_error(line, col, "too many tokens (max 16383)");
+        give false;
+    end
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, line);
+    bytes.push_u32_le(toks, col);
+    bytes.push_u32_le(toks, n);
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, 0);
+    bytes.push_u32_le(toks, 0);
+    give true;
+end
+
+entry main returns i32
+    bind src of text = stdin.read_all(65536);
+    // 16384 tokens * 32 bytes = 524288 bytes (max 16383 source tokens + EOF)
+    bind toks of bytes = bytes.alloc(524288);
+    bind strpool of bytes = bytes.alloc(65536);
+    when not lex_source(src, toks, strpool) then
+        give 2;
+    end
+    bind tok_cnt of i64 = bytes.len(toks) / 32;
+    bind pool_len of i64 = bytes.len(strpool);
+    bind hdr of bytes = bytes.alloc(16);
+    bytes.push_slice(hdr, "DLT1");
+    bytes.push_u32_le(hdr, 1);
+    bytes.push_u32_le(hdr, tok_cnt);
+    bytes.push_u32_le(hdr, pool_len);
+    stdout.write(bytes.freeze(hdr));
+    stdout.write(bytes.freeze(toks));
+    stdout.write(bytes.freeze(strpool));
+    give 0;
+end
