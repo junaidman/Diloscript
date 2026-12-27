@@ -186,7 +186,12 @@ printf '0' >> "$tmp/input"; : > "$tmp/expected"; check 2
 
 # Large MOV stream: 6,553 * "MOV EAX,1 " = 65,530 bytes -> 32,765 bytes output.
 awk 'BEGIN { for (i = 0; i < 6553; i++) printf "MOV EAX,1 " }' > "$tmp/input"
-awk 'BEGIN { for (i = 0; i < 6553; i++) printf "\270\001\000\000\000" }' > "$tmp/expected"
+# Use shell printf because some awk implementations truncate at NUL.
+i=0
+while [ "$i" -lt 6553 ]; do
+    printf '\270\001\000\000\000'
+    i=$((i+1))
+done > "$tmp/expected"
 check 0
 
 # Maximum output size: 32,767 label refs + label at EOF = 131,068 bytes.
