@@ -1,6 +1,6 @@
 # dilocc0
 
-`dilocc0` is the first Diloscript compiler stage: a 7,347-byte standalone
+`dilocc0` is the first Diloscript compiler stage: a 7,357-byte standalone
 Linux x86-64 executable written in `hex4` symbolic assembly and built
 through the committed bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` ->
 `hex2` -> `hex3` -> `hex4` -> `dilocc0`). It reads `.dilo` source from
@@ -13,8 +13,8 @@ self-hosted Diloscript compiler.
 ## Files
 
 - `dilocc0.hex4src`: compiler source in `hex4` syntax (130 named symbols,
-  44,898 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
-- `test-dilocc0.sh`: 57 end-to-end shell checks (supports optional
+  45,029 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+- `test-dilocc0.sh`: 77 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
@@ -28,7 +28,7 @@ region:
 - `r12 + 0x11000`: token array (4,096 x 32-byte slots; max 4,094 source
   tokens plus trailing `TOK_EOF`).
 - `r12 + 0x31000`: decoded string literal pool (max 65,536 bytes).
-- `r12 + 0x41000`: flat local variable table (64 x 64-byte slots:
+- `r12 + 0x41000`: scoped local variable table (64 x 64-byte slots:
   `u32 slot_off`, `u32 name_len`, `u32 is_mut`, `u32 type`, 48-byte
   name).
 - `r12 + 0x42000`: emitted machine-code buffer (max 131,072 bytes).
@@ -102,7 +102,23 @@ Supported program structure:
 
 Variable storage uses a fixed 512-byte stack frame (`push rbp; mov rbp,
 rsp; sub rsp, 512`), assigning slots `[rbp - 8]` through `[rbp - 512]`
-in declaration order.
+in lexical-stack order. `parse_body` saves `var_count` on entry and
+restores it on exit (including blocks with early `give`) for `entry` and
+each `when`/`otherwise` branch:
+
+- A binding is visible only in its declaring block and nested blocks;
+  reads or assignments after `end` or across sibling branches fail with
+  `undeclared variable`.
+- Self-referential initializers fail because the binding is added after
+  evaluating its RHS.
+- Outer live bindings keep their original slots and mutability checks.
+  Because `dilocc0` has no pointers, closures or escaping references,
+  slots freed when leaving a branch are dead and may be reused by later
+  sibling branches.
+- Shadowing is not settled in [docs/language.md](../../docs/language.md),
+  so `dilocc0` conservatively rejects redeclaring a name that is already
+  visible in an enclosing scope (`duplicate variable declaration`).
+  Disjoint sibling or sequential scopes may reuse the same name.
 
 ### Exit status and overflow notes
 
@@ -139,7 +155,7 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-fb4c8d73fb7da0c10b1700178cf4a9f7a6da855db93a07733a9e2e0e3dadf442  dilocc0
+c689e2142790184d68ee4d456d237f36f4ef89bdaaa7d6badbb492894ba6c19b  dilocc0
 494f8038b46ea1a048d78df5738a8089801a27ec3c52e8e76df56cfa03d331a8  hello (from examples/hello.dilo)
 ```
 
@@ -158,9 +174,12 @@ and disassembled machine code.
   are implemented. `i64`, `bool` variables, `text`, `void`, generics,
   collections, `/` and `%`, boolean `==`/`!=`, and dynamic strings in
   `stdout.write` are not supported.
-- Variables share one flat function scope (no block shadowing); max 64
-  variables, 48-byte identifiers, 4,094 source tokens, 65,536-byte input
-  and string pool, 131,072-byte code buffer, 64 nesting levels, and
+- Shadowing of an enclosing variable name is rejected until the language
+  spec defines shadowing rules. Max 64 simultaneously live variables,
+  48-byte identifiers, 4,094 source tokens, 65,536-byte input and string
+  pool, 131,072-byte code buffer, 64 shared nesting levels for blocks
+  and expressions (for example, 62 nested `when true` blocks succeed and
+  63 fail because `parse_expr` and `parse_unary` each take a level), and
   1,024 `stdout.write` relocations.
 - Loops, borrowing/ownership checks, `Secret<T>` tracking, networking,
   libraries and other targets (ARM64, WebAssembly, Android) are not

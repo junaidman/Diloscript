@@ -334,6 +334,202 @@ expect_err 2 'input exceeds 65536 bytes'
 } > "$tmp/src.dilo"
 expect_err 2 'too many tokens'
 
+# 10b. Lexical scope and definite-initialization regression tests.
+# Exact reported bug: binding inside conditional branch must not leak after 'end'.
+cat > "$tmp/src.dilo" <<'EOF'
+unit scope;
+entry main returns i32
+    when false then
+        bind x of i32 = 7;
+    end
+    give x;
+end
+EOF
+expect_err 2 '6:10: error: undeclared variable'
+
+# Even under constant true, a branch-local binding ends at 'end'.
+printf 'unit s_true;\nentry main returns i32\n  when true then\n    bind x of i32 = 7;\n  end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '6:8: error: undeclared variable'
+
+# Assignment to out-of-scope variable rejected.
+printf 'unit s_assign;\nentry main returns i32\n  when false then\n    vary x of i32 = 7;\n  end\n  x = 9;\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '6:3: error: undeclared variable'
+
+# Sibling branch isolation (then -> otherwise) for reads and assignments.
+printf 'unit s_sib_r;\nentry main returns i32\n  when false then\n    bind x of i32 = 7;\n  otherwise\n    give x;\n  end\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '6:10: error: undeclared variable'
+
+printf 'unit s_sib_w;\nentry main returns i32\n  when true then\n    vary x of i32 = 7;\n  otherwise\n    x = 9;\n  end\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '6:5: error: undeclared variable'
+
+# Sequential sibling when-blocks do not share bindings.
+printf 'unit s_seq;\nentry main returns i32\n  when true then bind x of i32 = 1; end\n  when true then give x; end\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '4:23: error: undeclared variable'
+
+# Early give inside branch still restores scope at branch exit.
+printf 'unit s_early1;\nentry main returns i32\n  when false then\n    give 1;\n    bind x of i32 = 7;\n  end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '7:8: error: undeclared variable'
+
+printf 'unit s_early2;\nentry main returns i32\n  when false then\n    bind x of i32 = 7;\n    give 1;\n  end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '7:8: error: undeclared variable'
+
+# Self-referential initializer after an exited branch with same name must fail.
+printf 'unit s_self;\nentry main returns i32\n  when true then bind x of i32 = 1; end\n  bind x of i32 = x;\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '4:19: error: undeclared variable'
+
+# Nested branch cannot mutate an outer immutable bind or shadow an outer name.
+printf 'unit s_immut;\nentry main returns i32\n  bind x of i32 = 1;\n  when true then x = 2; end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '4:18: error: cannot assign to immutable binding'
+
+printf 'unit s_shadow1;\nentry main returns i32\n  bind x of i32 = 1;\n  when true then bind x of i32 = 2; end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '4:23: error: duplicate variable declaration'
+
+printf 'unit s_shadow2;\nentry main returns i32\n  vary x of i32 = 1;\n  when true then vary x of i32 = 2; end\n  give x;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '4:23: error: duplicate variable declaration'
+
+# Nested 3-level scope exit: middle cannot read inner after inner 'end'.
+printf 'unit s_nest_err;\nentry main returns i32\n  when true then\n    when true then\n      bind inner of i32 = 3;\n    end\n    give inner;\n  end\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 '7:10: error: undeclared variable'
+
+# Positive: outer variables preserved and mutated across nested branches; same name reused in disjoint scopes.
+cat > "$tmp/src.dilo" <<'EOF'
+unit s_pos1;
+access stdout.write;
+entry main returns i32
+    vary a of i32 = 1;
+    vary b of i32 = 2;
+    bind c of i32 = 3;
+    when a < b then
+        bind d of i32 = 20;
+        vary e of i32 = 30;
+        a = 10;
+        b = b + d + e;
+        when e == 30 then
+            bind k of i32 = 5;
+            e = e + k;
+            b = b + k;
+        end
+        stdout.write("T");
+    otherwise
+        bind d of i32 = 99;
+        a = d;
+        stdout.write("F");
+    end
+    bind d of i32 = 40;
+    give a + b + c + d;
+end
+EOF
+printf 'T' > "$tmp/expected"
+compile_and_run 110 "$tmp/expected"
+
+# Positive: false branch executes with its own same-named binding and leaves outer c intact.
+cat > "$tmp/src.dilo" <<'EOF'
+unit s_pos2;
+access stdout.write;
+entry main returns i32
+    vary a of i32 = 1;
+    bind c of i32 = 3;
+    when a > 10 then
+        bind x of i32 = 7;
+        a = x;
+        stdout.write("T");
+    otherwise
+        bind x of i32 = 20;
+        a = a + x;
+        stdout.write("F");
+    end
+    bind x of i32 = 30;
+    give a + c + x;
+end
+EOF
+printf 'F' > "$tmp/expected"
+compile_and_run 54 "$tmp/expected"
+
+# Positive: early give in both sibling branches using branch-local variables.
+cat > "$tmp/src.dilo" <<'EOF'
+unit s_early_ok;
+entry main returns i32
+    bind flag of i32 = 0;
+    when flag == 1 then
+        bind r of i32 = 11;
+        give r;
+    otherwise
+        bind r of i32 = 22;
+        give r;
+    end
+end
+EOF
+: > "$tmp/expected"
+compile_and_run 22 "$tmp/expected"
+
+# Slot limit with nested and sequential branches:
+# 63 outer + 1 nested = 64 simultaneously live vars succeeds; sequential branches reuse freed slot.
+{
+    printf 'unit s_cap64;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 63 ]; do
+        printf '  bind v%d of i32 = %d;\n' "$i" "$i"
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 10 ]; do
+        printf '  when true then bind t of i32 = %d; end\n' "$i"
+        i=$((i+1))
+    done
+    printf '  when true then\n    bind v63 of i32 = 63;\n    give v0 + v62 + v63;\n  end\n  give 0;\nend\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 125 "$tmp/expected"
+
+# 63 outer + 2 nested = 65 simultaneously live vars rejected.
+{
+    printf 'unit s_cap65;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 63 ]; do
+        printf '  bind v%d of i32 = %d;\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf '  when true then\n    bind v63 of i32 = 63;\n    bind v64 of i32 = 64;\n    give 0;\n  end\n  give 0;\nend\n'
+} > "$tmp/src.dilo"
+expect_err 2 'too many variables'
+
+# Shared nesting depth boundary (when blocks + parse_expr + parse_unary share max 64):
+# 62 nested when-true blocks succeed (62 + 2 = 64); 63 fail cleanly (63 + 2 = 65).
+{
+    printf 'unit d62;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 62 ]; do
+        printf 'when true then '
+        i=$((i+1))
+    done
+    printf 'give 17; '
+    i=0
+    while [ "$i" -lt 62 ]; do
+        printf 'end '
+        i=$((i+1))
+    done
+    printf 'give 0; end\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 17 "$tmp/expected"
+
+{
+    printf 'unit d63;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 63 ]; do
+        printf 'when true then '
+        i=$((i+1))
+    done
+    printf 'give 17; '
+    i=0
+    while [ "$i" -lt 63 ]; do
+        printf 'end '
+        i=$((i+1))
+    done
+    printf 'give 0; end\n'
+} > "$tmp/src.dilo"
+expect_err 2 'expression or block nesting too deep'
+
 # Compiler I/O errors exit 1.
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
@@ -344,5 +540,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 57 ]
-printf '%s/57 checks passed\n' "$count"
+[ "$count" -eq 77 ]
+printf '%s/77 checks passed\n' "$count"
