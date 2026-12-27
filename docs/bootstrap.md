@@ -18,12 +18,13 @@ The first host and target are not yet selected. ARM64 and x86-64 are priorities.
 
 ## Current bootstrap experiment
 
-[bootstrap/experiments/x86_64-linux](../bootstrap/experiments/x86_64-linux/README.md) contains a five-stage Linux x86-64 seed chain (`hex0` -> `hex0c` -> `hex1` -> `hex2` -> `hex3`):
+[bootstrap/experiments/x86_64-linux](../bootstrap/experiments/x86_64-linux/README.md) contains a six-stage Linux x86-64 seed chain (`hex0` -> `hex0c` -> `hex1` -> `hex2` -> `hex3` -> `hex4`):
 
 - `hex0` (338 bytes): raw hexadecimal decoder committed as both source and binary.
 - `hex0c` (477 bytes): adds `#` line comments and `EINTR` retries.
 - `hex1` (657 bytes): resolves `:A`-`:Z` definitions and `@A`-`@Z` signed 32-bit relative references in two passes.
 - `hex2` (1,299 bytes): preserves raw hex, comments and `hex1` labels, and translates `NOP`, `RET`, `SYSCALL`, `XOR EAX,EAX` and `XOR EDI,EDI`.
 - `hex3` (1,620 bytes): preserves `hex2` support and encodes `MOV r32, imm32` (decimal or `0x` hex) and all 64 `XOR r32, r32` forms across `EAX`, `ECX`, `EDX`, `EBX`, `ESP`, `EBP`, `ESI` and `EDI`.
+- `hex4` (2,733 bytes): adds a 256-slot named symbol table (`:{name}` / `@{name}`, max 56-byte case-sensitive ASCII names, separate from legacy `:A`-`:Z`), 128 KiB input / 256 KiB output buffers, and `!`-prefixed near rel32 branches, 32-bit register/immediate ALU and `!MOV`, and basic 64-bit `!MOV`, RIP-relative `!LEA`, `!PUSH` and `!POP`.
 
 Only `hex0.elf` is committed; later stage binaries are rebuilt directly by the preceding stage with no external compiler, assembler, linker or runtime dependencies. These stages are still low-level bootstrap experiments, not a Diloscript compiler.

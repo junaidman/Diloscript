@@ -354,3 +354,184 @@ Limitations:
 - Labels remain limited to 26 single uppercase letters (`A`-`Z`). Input
   is capped at 65,536 bytes and output at 131,072 bytes.
 - Only Linux x86-64 is targeted; `hex3` does not parse Diloscript.
+
+## Symbolic assembler (sixth seed)
+
+`hex4` is a 2,733-byte Linux x86-64 executable built by `hex3` from
+`hex4.hexsrc`. It keeps all `hex3` behavior (raw hex, `#` comments,
+`:A`-`:Z` / `@A`-`@Z` labels, `NOP`, `RET`, `SYSCALL`, `XOR r32, r32`
+and `MOV r32, imm32`) and adds named symbols plus `!`-prefixed branch,
+32-bit ALU/MOV and basic 64-bit instructions.
+
+Files added:
+
+- `hex4.hexsrc`: annotated `hex3` source (26 labels: `A`-`Z`;
+  18-entry `bang_table` at 8 bytes per entry).
+- `hello.hex4src`: Hello World ELF source using `!LEA`, `!CMP`, `!JNZ`,
+  `!JMP`, `MOV r32, imm32`, `XOR EDI, EDI`, `SYSCALL` and named labels
+  (`48 83 f8 21` remains raw hex for `cmp rax, 33`).
+- `sum55.hex4src`: 296-byte ELF that calls a subroutine, loops from 1 to
+  10, checks that the sum is 55, prints `sum = 55` via `!LEA` and the
+  Linux `write` syscall, and exits `0` only on match.
+- `test-hex4.sh`: 149 shell checks (optional `RUNNER=`; binary fixtures
+  use shell `printf` rather than `awk` for NUL-byte portability).
+
+### Memory layout and symbol table
+
+`hex4` maps a single 417,792-byte (`0x66000`) anonymous read/write
+region:
+
+- `r12 + 0x00000`: input buffer (`0x20001` read window; max 131,072
+  bytes of input).
+- `r12 + 0x21000` (`r14`): output buffer (262,144 bytes, bounding the
+  worst-case 2x expansion of 65,536 `@A` references).
+- `r12 + 0x61000` (`r15`): legacy 26-slot table for `:A`-`:Z` (`uint32_t`
+  offsets initialized to `0xffffffff`).
+- `r12 + 0x61100` (`r15 + 0x100`): named symbol count (`uint32_t`).
+- `r12 + 0x62000` (`r15 + 0x1000`): named symbol table, 256 fixed
+  64-byte slots (`uint32_t offset`, `uint32_t name_len`, 56-byte ASCII
+  name).
+
+Named symbol syntax:
+
+- Definition: `:{name}` at a byte boundary (no pending hex nibble).
+- Reference: `@{name}` at a byte boundary (or as the target operand of
+  `!` branch instructions and `!LEA`).
+- Names are case-sensitive ASCII `[A-Za-z_][A-Za-z0-9_]*`, length 1 to
+  56 bytes. No whitespace or comments are allowed inside `{...}`.
+- Pass 0 validates syntax, records definitions (rejecting duplicates and
+  table overflow beyond 256 symbols) and advances the output offset.
+  Pass 1 resolves all references (rejecting undefined symbols).
+- Legacy `:A`-`:Z` / `@A`-`@Z` remain in the separate 26-slot table, so
+  `:A` and `:{A}` do not alias or share capacity.
+
+Relocation calculation:
+
+- Every `@A` or `@{name}` field writes a signed 32-bit little-endian
+  displacement `target_offset - (field_offset + 4)`, measured from the
+  end of the 4-byte field (which equals the end of `!JMP`, `!CALL`,
+  `!Jcc` and `!LEA`).
+- Displacement is computed in signed 64-bit arithmetic and rejected if
+  sign-extending the low 32 bits does not match the 64-bit result
+  (overflow check). With the current 262,144-byte output cap, valid
+  displacements cannot exceed `[-262144, +262140]`.
+
+### Supported instructions
+
+Legacy forms (no `!` prefix, preserved from `hex3`):
+
+- `NOP` (`90`), `RET` (`c3`), `SYSCALL` (`0f 05`).
+- `XOR dst32, src32` (`31`, ModR/M `0xc0 | (src << 3) | dst`).
+- `MOV dst32, imm32` (`0xb8 + dst`, 4-byte LE unsigned 32-bit imm).
+
+New `!`-prefixed forms (explicit prefix keeps raw hex unambiguous; ASCII
+case-insensitive mnemonics and register names):
+
+| Form | Encoding (hex) | Size |
+| --- | --- | --- |
+| `!JMP @lbl` | `e9 disp32` | 5 |
+| `!CALL @lbl` | `e8 disp32` | 5 |
+| `!JZ @lbl` | `0f 84 disp32` | 6 |
+| `!JNZ @lbl` | `0f 85 disp32` | 6 |
+| `!JL @lbl` | `0f 8c disp32` | 6 |
+| `!JLE @lbl` | `0f 8e disp32` | 6 |
+| `!JG @lbl` | `0f 8f disp32` | 6 |
+| `!JGE @lbl` | `0f 8d disp32` | 6 |
+| `!MOV dst32, src32` | `89 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!ADD dst32, src32` | `01 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!SUB dst32, src32` | `29 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!CMP dst32, src32` | `39 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!AND dst32, src32` | `21 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!OR dst32, src32` | `09 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!TEST dst32, src32` | `85 (0xc0 \| src<<3 \| dst)` | 2 |
+| `!ADD dst32, imm32` | `81 (0xc0 \| 0<<3 \| dst) imm32` | 6 |
+| `!SUB dst32, imm32` | `81 (0xc0 \| 5<<3 \| dst) imm32` | 6 |
+| `!CMP dst32, imm32` | `81 (0xc0 \| 7<<3 \| dst) imm32` | 6 |
+| `!MOV dst64, src64` | `48 89 (0xc0 \| src<<3 \| dst)` | 3 |
+| `!LEA dst64, @lbl` | `48 8d ((dst<<3) \| 5) disp32` | 7 |
+| `!PUSH reg64` | `(0x50 + reg)` | 1 |
+| `!POP reg64` | `(0x58 + reg)` | 1 |
+
+Register sets:
+
+- 32-bit: `EAX` (0), `ECX` (1), `EDX` (2), `EBX` (3), `ESP` (4),
+  `EBP` (5), `ESI` (6), `EDI` (7).
+- 64-bit: `RAX` (0), `RCX` (1), `RDX` (2), `RBX` (3), `RSP` (4),
+  `RBP` (5), `RSI` (6), `RDI` (7).
+
+`@lbl` accepts either `@{name}` or legacy `@A`-`@Z`. `imm32` accepts
+unsigned decimal (`[0-9]+`) or `0x`/`0X` hex (`[0-9A-Fa-f]+`), range
+`0`..`4294967295` (`0xffffffff`), with leading zeros allowed (no octal
+prefix). `!`-prefixed instructions require at least one ASCII space or
+tab after the mnemonic and allow zero or more spaces or tabs around `,`.
+Newlines and `#` comments inside an instruction are rejected. Mixed
+32-bit/64-bit operands, extended registers (`R8`-`R15`), memory operands
+other than RIP-relative `!LEA`, `!`-prefixed legacy mnemonics (`!NOP`,
+`!RET`, `!SYSCALL`, `!XOR`), and `!MOV r32, imm32` are rejected.
+
+Exit codes:
+
+- `0`: success, all output written.
+- `1`: `mmap`, `read` or `write` error (`EINTR` retried).
+- `2`: invalid syntax, operand, label, overflow, table exhaustion or
+  input over 131,072 bytes; no stdout bytes are written.
+
+### Build and test
+
+On Linux x86-64, from this directory (prefix test scripts with
+`RUNNER=qemu-x86_64` on non-x86-64 hosts):
+
+```sh
+chmod +x hex0.elf
+./hex0.elf < hex0c.hex > hex0c.elf
+chmod +x hex0c.elf
+./hex0c.elf < hex1.hexsrc > hex1.elf
+chmod +x hex1.elf
+./hex1.elf < hex2.hexsrc > hex2.elf
+chmod +x hex2.elf
+./hex2.elf < hex3.hexsrc > hex3.elf
+chmod +x hex3.elf
+./hex3.elf < hex4.hexsrc > hex4.elf
+chmod +x hex4.elf
+./hex4.elf < hex4.hexsrc > rebuilt.elf
+cmp hex4.elf rebuilt.elf
+./hex4.elf < hello.hex4src > hello.elf
+chmod +x hello.elf
+./hello.elf
+./hex4.elf < sum55.hex4src > sum55.elf
+chmod +x sum55.elf
+./sum55.elf
+sh test-hex4.sh
+```
+
+Expected SHA-256 sums:
+
+```text
+0fb868438501702654b92124a358d7a9d930248e22e2adce542be98f4517da99  hex4.elf
+90471e1980d1b24eabc3a51cf5c2bd65185c0485006e6a50ee24cb3ec4c0d2f5  hello.elf
+850857bb2272f0679ad86356373831302dfb72dd88321a1ab7d7bb9ea52b59e9  sum55.elf
+```
+
+`hex4.elf`, `hello.elf` and `sum55.elf` are not committed. `llvm-objdump`
+was used only during development to check encodings (651/651
+instructions matched) and ELF program headers; no external compiler,
+assembler, linker, Python, C, Rust or LLVM is required to build or run
+`hex4`.
+
+### Limitations
+
+- Named symbol table is capped at 256 symbols and 56-byte names; legacy
+  `:A`-`:Z` remains a separate 26-slot table.
+- Input is capped at 131,072 bytes and output at 262,144 bytes.
+- Only legacy registers `EAX`-`EDI` and `RAX`-`RDI` are supported (no
+  `R8`-`R15`, `XMM`, 16-bit or 8-bit operands).
+- No general memory addressing (`[reg+disp]`), stack-frame indexing,
+  64-bit immediate operands, `MUL`/`DIV`/shifts, `SETcc`, or `AND`/`OR`/
+  `TEST` with immediate operands.
+- Only one encoding is emitted per instruction form (for example,
+  `!ADD EAX, 1` emits the 6-byte `81 c0 01 00 00 00` form rather than
+  `83 c0 01`).
+- Pure hex-letter words outside `!` mnemonics and operands remain raw
+  hex bytes for compatibility with earlier stages.
+- Only Linux x86-64 is targeted; `hex4` does not parse Diloscript and
+  is not a self-hosted Diloscript compiler.
