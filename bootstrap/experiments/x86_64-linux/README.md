@@ -260,3 +260,97 @@ and under Android bionic (which reopens closed stdio descriptors `0`/`1`
 to `/dev/null` before executing a binary). The earlier `test-hex0c.sh`
 and `test-hex1.sh` scripts remain unchanged and pass all checks under
 `qemu-x86_64` once those two redirections are replaced accordingly.
+
+## Register and immediate encoding (fifth seed)
+
+`hex3` is a 1,620-byte Linux x86-64 executable built by `hex2` from
+`hex3.hexsrc`. It preserves raw hex, comments, `hex1` labels (`:A`-`:Z`,
+`@A`-`@Z`), `NOP`, `RET` and `SYSCALL`, and replaces the fixed `XOR`
+patterns from `hex2` with operand encoding across the eight 32-bit GPRs:
+
+- `EAX` (0), `ECX` (1), `EDX` (2), `EBX` (3), `ESP` (4), `EBP` (5),
+  `ESI` (6), `EDI` (7).
+
+Files added:
+
+- `hex3.hexsrc`: annotated `hex2` source (24 labels: `A`-`T`, `W`-`Z`).
+- `hello.hex3src`: Hello World ELF source using `MOV r32, imm32`,
+  `XOR EDI, EDI`, `SYSCALL`, `hex1` labels and raw hex for the remaining
+  instructions.
+- `test-hex3.sh`: 196 shell checks (supports optional `RUNNER=`).
+
+Supported instruction forms (ASCII case-insensitive, byte boundary only):
+
+- `NOP` -> `90`
+- `RET` -> `c3`
+- `SYSCALL` -> `0f 05`
+- `XOR dst, src` -> `31` followed by `0xc0 | (src << 3) | dst` for all
+  64 register pairs.
+- `MOV dst, imm32` -> `(0xb8 + dst)` followed by a 4-byte little-endian
+  unsigned 32-bit immediate (`0`..`4294967295` or `0x0`..`0xffffffff`,
+  case-insensitive `0x`/`0X` and hex digits).
+
+Operand and syntax rules:
+
+- `MOV` and `XOR` require at least one ASCII space or tab after the
+  mnemonic and allow zero or more spaces or tabs around `,`. Newlines
+  and `#` comments inside an instruction are rejected.
+- `MOV` immediates accept decimal digits (`[0-9]+`) or `0x`/`0X`
+  followed by one or more hex digits (`[0-9A-Fa-f]+`). Leading zeros are
+  allowed in both forms (no octal prefix). Overflow above `0xffffffff`
+  is rejected on each digit before accumulation can wrap 64 bits.
+- Missing commas, extra commas, signs (`-1`, `+1`), bare `0x`/`0X`,
+  register names as `MOV` immediates, 64-bit/16-bit/8-bit/extended
+  registers (`RAX`, `AX`, `AL`, `R8D`, etc.), unsupported instructions,
+  standalone `0x...` tokens, pending nibbles, label errors and input over
+  65,536 bytes exit `2` with no stdout output.
+- Memory layout and exit codes match `hex1` and `hex2`: one 204,800-byte
+  (`0x32000`) anonymous RW `mmap`, 65,536-byte input cap, 131,072-byte
+  output cap, exit `0` on success, `1` on `mmap`/`read`/`write` error
+  (`EINTR` retried), `2` on invalid input.
+
+Build and test from this directory (on Linux x86-64; prefix test with
+`RUNNER=qemu-x86_64` on non-x86-64 hosts):
+
+```sh
+chmod +x hex0.elf
+./hex0.elf < hex0c.hex > hex0c.elf
+chmod +x hex0c.elf
+./hex0c.elf < hex1.hexsrc > hex1.elf
+chmod +x hex1.elf
+./hex1.elf < hex2.hexsrc > hex2.elf
+chmod +x hex2.elf
+./hex2.elf < hex3.hexsrc > hex3.elf
+chmod +x hex3.elf
+./hex3.elf < hex3.hexsrc > rebuilt.elf
+cmp hex3.elf rebuilt.elf
+./hex3.elf < hello.hex3src > hello.elf
+chmod +x hello.elf
+./hello.elf
+sh test-hex3.sh
+```
+
+Expected SHA-256 sums:
+
+```text
+2e37666d5d49abd000c8f3c8c9be2fddb3108db7f22c71f0454f32752e073751  hex3.elf
+90471e1980d1b24eabc3a51cf5c2bd65185c0485006e6a50ee24cb3ec4c0d2f5  hello.elf
+```
+
+`hex3.elf` and `hello.elf` are not committed. `llvm-objdump` was used
+only during development to verify encodings and ELF headers; no external
+compiler, assembler, linker or runtime is required to build or run
+`hex3`.
+
+Limitations:
+
+- Only `NOP`, `RET`, `SYSCALL`, `XOR r32, r32` and `MOV r32, imm32` are
+  implemented. There is no 64-bit register support, memory addressing,
+  branches/calls by mnemonic, `ADD`/`SUB`/`CMP`, or label expressions as
+  `MOV` immediates.
+- Pure hex-letter words outside `MOV`/`XOR` operands (such as `DEAD` or
+  `CAFE`) remain raw hex bytes for `hex1` compatibility (`ADD` alone or
+  `ADD EAX,1` fails with exit `2`, while `ADD 0` decodes as `ad d0`).
+- Labels remain limited to 26 single uppercase letters (`A`-`Z`). Input
+  is capped at 65,536 bytes and output at 131,072 bytes.
+- Only Linux x86-64 is targeted; `hex3` does not parse Diloscript.
