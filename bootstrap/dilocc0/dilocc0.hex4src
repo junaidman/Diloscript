@@ -1,0 +1,1120 @@
+# ELF64 header: entry 0x4000b0, RX segment, non-executable stack.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # 0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # 0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
+ac 14 00 00 00 00 00 00 ac 14 00 00 00 00 00 00 # 0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # 00a0
+
+# dilocc0: native Diloscript compiler seed (built by hex4).
+# Target: standalone Linux x86-64 ELF64 (r-x PT_LOAD, rw- PT_GNU_STACK).
+# Reads .dilo source from stdin (max 65,536 bytes), writes ELF to stdout.
+# Errors write line:col: error: <msg> to stderr, exit 2, empty stdout.
+
+:{start}
+MOV EAX, 9 # 00b0 sys_mmap
+XOR EDI, EDI # 00b5
+MOV ESI, 0x80000 # 00b7 512 KiB arena
+MOV EDX, 3 # 00bc PROT_READ|PROT_WRITE
+41 ba 22 00 00 00 # 00c1 r10d = MAP_PRIVATE|MAP_ANONYMOUS
+49 c7 c0 ff ff ff ff # 00c7 r8 = -1
+45 31 c9 # 00ce r9d = 0
+SYSCALL # 00d1
+48 85 c0 # 00d3 test rax,rax
+!JGE @{mmap_ok} # 00d6
+!LEA RSI, @{e_io_mmap} # 00dc
+MOV EDX, 21 # 00e3
+!JMP @{die_io} # 00e8
+:{mmap_ok}
+49 89 c4 # 00ed r12 = arena base
+4d 8d bc 24 00 60 07 00 # 00f0 r15 = r12 + 0x76000 (state)
+45 31 ed # 00f8 r13d = 0 (total bytes read)
+:{read_loop}
+XOR EAX, EAX # 00fb sys_read
+XOR EDI, EDI # 00fd stdin
+4b 8d 34 2c # 00ff lea rsi,[r12+r13]
+MOV EDX, 0x10001 # 0103
+4c 29 ea # 0108 sub rdx,r13
+SYSCALL # 010b
+48 83 f8 fc # 010d cmp rax,-4 (EINTR)
+!JZ @{read_loop} # 0111
+48 85 c0 # 0117 test rax,rax
+!JGE @{read_nonneg} # 011a
+!LEA RSI, @{e_io_read} # 0120
+MOV EDX, 21 # 0127
+!JMP @{die_io} # 012c
+:{read_nonneg}
+!JZ @{read_done} # 0131
+49 01 c5 # 0137 add r13,rax
+49 81 fd 00 00 01 00 # 013a cmp r13,0x10000
+76 21 # 0141
+49 c7 47 48 01 00 00 00 # 0143 line = 1
+49 c7 47 50 01 00 00 00 # 014b col = 1
+!LEA RSI, @{e_in_big} # 0153
+MOV EDX, 25 # 015a
+!JMP @{die} # 015f
+!JMP @{read_loop} # 0164
+:{read_done}
+4d 89 2f # 0169 mov [r15+0x00], r13 (in_len)
+!CALL @{lex} # 016c
+!CALL @{parse_program} # 0171
+!CALL @{emit_elf} # 0176
+MOV EAX, 60 # 017b sys_exit
+XOR EDI, EDI # 0180
+SYSCALL # 0182
+
+:{write_all}
+48 85 d2 # 0184 test rdx,rdx
+74 22 # 0187
+53 # 0189 push rbx
+!MOV RBX, RDI # 018a save fd
+MOV EAX, 1 # 018d sys_write
+!MOV RDI, RBX # 0192
+SYSCALL # 0195
+48 83 f8 fc # 0197 cmp rax,-4 (EINTR)
+74 f0 # 019b
+48 85 c0 # 019d test rax,rax
+7e 0a # 01a0
+48 01 c6 # 01a2 add rsi,rax
+48 29 c2 # 01a5 sub rdx,rax
+75 e3 # 01a8
+5b # 01aa pop rbx
+RET # 01ab
+MOV EAX, 60 # 01ac
+MOV EDI, 1 # 01b1
+SYSCALL # 01b6
+:{write_err}
+48 85 d2 # 01b8 test rdx,rdx
+74 1f # 01bb
+MOV EAX, 1 # 01bd
+MOV EDI, 2 # 01c2 stderr
+SYSCALL # 01c7
+48 83 f8 fc # 01c9 cmp rax,-4
+74 ee # 01cd
+48 85 c0 # 01cf test rax,rax
+7e 08 # 01d2
+48 01 c6 # 01d4 add rsi,rax
+48 29 c2 # 01d7 sub rdx,rax
+75 e1 # 01da
+RET # 01dc
+:{print_u32_err}
+49 8d 7f 78 # 01dd lea rdi,[r15+0x78] (end of numbuf)
+31 c9 # 01e1 ecx = len = 0
+89 c6 # 01e3 esi = val
+85 f6 # 01e5 test esi,esi
+75 0e # 01e7
+48 ff cf # 01e9 dec rdi
+c6 07 30 # 01ec mov byte [rdi],'0'
+!ADD ECX, 1 # 01ef
+eb 21 # 01f5
+89 f0 # 01f7 eax = esi
+31 d2 # 01f9 edx = 0
+41 b8 0a 00 00 00 # 01fb r8d = 10
+41 f7 f0 # 0201 div r8d (eax=q, edx=r)
+89 c6 # 0204 esi = q
+80 c2 30 # 0206 dl += '0'
+48 ff cf # 0209 dec rdi
+88 17 # 020c mov [rdi],dl
+!ADD ECX, 1 # 020e
+85 f6 # 0214 test esi,esi
+75 df # 0216
+!MOV RSI, RDI # 0218
+89 ca # 021b edx = ecx
+!CALL @{write_err} # 021d
+RET # 0222
+:{die}
+!PUSH RSI # 0223
+!PUSH RDX # 0224
+41 8b 47 48 # 0225 eax = line
+!CALL @{print_u32_err} # 0229
+!LEA RSI, @{s_colon} # 022e
+MOV EDX, 1 # 0235
+!CALL @{write_err} # 023a
+41 8b 47 50 # 023f eax = col
+!CALL @{print_u32_err} # 0243
+!LEA RSI, @{s_err_sep} # 0248
+MOV EDX, 9 # 024f
+!CALL @{write_err} # 0254
+!POP RDX # 0259
+!POP RSI # 025a
+!CALL @{write_err} # 025b
+!LEA RSI, @{s_nl} # 0260
+MOV EDX, 1 # 0267
+!CALL @{write_err} # 026c
+MOV EAX, 60 # 0271
+MOV EDI, 2 # 0276
+SYSCALL # 027b
+:{die_io}
+!PUSH RSI # 027d
+!PUSH RDX # 027e
+!LEA RSI, @{s_io_pfx} # 027f
+MOV EDX, 10 # 0286
+!CALL @{write_err} # 028b
+!POP RDX # 0290
+!POP RSI # 0291
+!CALL @{write_err} # 0292
+!LEA RSI, @{s_nl} # 0297
+MOV EDX, 1 # 029e
+!CALL @{write_err} # 02a3
+MOV EAX, 60 # 02a8
+MOV EDI, 1 # 02ad
+SYSCALL # 02b2
+
+:{is_id_start}
+3c 5f # 02b4 '_'
+74 13 # 02b6
+3c 41 # 02b8 'A'
+72 0c # 02ba
+3c 5a # 02bc 'Z'
+76 0b # 02be
+3c 61 # 02c0 'a'
+72 04 # 02c2
+3c 7a # 02c4 'z'
+76 03 # 02c6
+31 d2 # 02c8 xor edx,edx
+RET # 02ca
+MOV EDX, 1 # 02cb
+RET # 02d0
+:{is_id_cont}
+3c 30 # 02d1 '0'
+72 09 # 02d3
+3c 39 # 02d5 '9'
+76 08 # 02d7
+!JMP @{is_id_start} # 02d9
+31 d2 # 02de xor edx,edx
+RET # 02e0
+MOV EDX, 1 # 02e1
+RET # 02e6
+:{push_tok}
+49 8b 47 08 # 02e7 rax = tok_count
+48 3d ff 0f 00 00 # 02eb cmp rax,4095
+72 11 # 02f1
+!LEA RSI, @{e_tok_big} # 02f3
+MOV EDX, 26 # 02fa
+!JMP @{die} # 02ff
+48 89 c1 # 0304 rcx = idx
+48 c1 e1 05 # 0307 shl rcx,5 (*32)
+49 8d b4 0c 00 10 01 00 # 030b lea rsi,[r12+rcx+0x11000]
+89 3e # 0313 mov [rsi+0],edi (kind)
+41 8b 4f 48 # 0315 ecx = line
+89 4e 04 # 0319 mov [rsi+4],ecx
+41 8b 4f 50 # 031c ecx = col
+89 4e 08 # 0320 mov [rsi+8],ecx
+44 89 46 0c # 0323 mov [rsi+12],r8d (off)
+44 89 4e 10 # 0327 mov [rsi+16],r9d (len/val)
+44 89 56 14 # 032b mov [rsi+20],r10d (aux)
+48 ff c0 # 032f inc rax
+49 89 47 08 # 0332 mov [r15+0x08],rax
+RET # 0336
+:{str_eq}
+XOR EAX, EAX # 0337
+39 d1 # 0339 cmp ecx,edx
+75 20 # 033b
+45 31 db # 033d r11d = 0
+41 39 d3 # 0340 cmp r11d,edx
+73 10 # 0343
+42 0f b6 04 1e # 0345 movzx eax,[rsi+r11]
+42 3a 04 1f # 034a cmp al,[rdi+r11]
+75 0b # 034e
+49 ff c3 # 0350 inc r11
+eb eb # 0353
+MOV EAX, 1 # 0355
+RET # 035a
+XOR EAX, EAX # 035b
+RET # 035d
+
+:{lex}
+XOR EBX, EBX # 035e idx = 0
+MOV EAX, 1 # 0360
+41 89 c5 # 0365 r13d = line = 1
+41 89 c6 # 0368 r14d = col = 1
+:{lex_loop}
+49 3b 1f # 036b cmp rbx,[r15+0x00] (in_len)
+!JGE @{lex_eof} # 036e
+45 89 6f 48 # 0374 mov [r15+0x48],r13d
+45 89 77 50 # 0378 mov [r15+0x50],r14d
+41 0f b6 04 1c # 037c movzx eax,byte [r12+rbx]
+3c 20 # 0381 ' '
+74 36 # 0383
+3c 09 # 0385 tab
+74 32 # 0387
+3c 0a # 0389 LF
+74 39 # 038b
+3c 0d # 038d CR
+74 46 # 038f
+3c 2f # 0391 '/'
+74 62 # 0393
+3c 22 # 0395 '"'
+!JZ @{lex_str} # 0397
+3c 30 # 039d '0'
+72 08 # 039f
+3c 39 # 03a1 '9'
+!JLE @{lex_int} # 03a3
+!CALL @{is_id_start} # 03a9
+85 d2 # 03ae test edx,edx
+!JNZ @{lex_ident} # 03b0
+!JMP @{lex_punct} # 03b6
+48 ff c3 # 03bb inc rbx
+41 ff c6 # 03be inc r14d (col)
+!JMP @{lex_loop} # 03c1
+48 ff c3 # 03c6 inc rbx
+41 ff c5 # 03c9 inc r13d (line)
+41 be 01 00 00 00 # 03cc r14d = col = 1
+!JMP @{lex_loop} # 03d2
+48 ff c3 # 03d7 inc rbx
+49 3b 1f # 03da cmp rbx,[r15+0x00]
+73 0a # 03dd
+41 80 3c 1c 0a # 03df cmp [r12+rbx],LF
+75 03 # 03e4
+48 ff c3 # 03e6 consume LF of CRLF
+41 ff c5 # 03e9 inc r13d (line)
+41 be 01 00 00 00 # 03ec r14d = col = 1
+!JMP @{lex_loop} # 03f2
+48 8d 4b 01 # 03f7 rcx = rbx+1
+49 3b 0f # 03fb cmp rcx,[r15+0x00]
+73 34 # 03fe
+41 80 3c 0c 2f # 0400 cmp [r12+rcx],'/'
+75 2d # 0405
+48 83 c3 02 # 0407 rbx += 2
+41 83 c6 02 # 040b r14d += 2
+49 3b 1f # 040f cmp rbx,[r15+0x00]
+!JGE @{lex_loop} # 0412
+41 8a 04 1c # 0418 al = [r12+rbx]
+3c 0a # 041c LF
+!JZ @{lex_loop} # 041e
+3c 0d # 0424 CR
+!JZ @{lex_loop} # 0426
+48 ff c3 # 042c inc rbx
+41 ff c6 # 042f inc r14d
+eb db # 0432
+48 ff c3 # 0434 inc rbx
+41 ff c6 # 0437 inc r14d
+MOV EDI, 20 # 043a
+45 31 c0 # 043f r8d=0
+45 31 c9 # 0442 r9d=0
+45 31 d2 # 0445 r10d=0
+!CALL @{push_tok} # 0448
+!JMP @{lex_loop} # 044d
+:{lex_str}
+48 ff c3 # 0452 skip opening '"'
+41 ff c6 # 0455 col++
+4d 8b 47 18 # 0458 r8 = strpool_len (start offset)
+45 31 c9 # 045c r9d = decoded len = 0
+:{ls_loop}
+49 3b 1f # 045f cmp rbx,[r15+0x00]
+72 11 # 0462
+!LEA RSI, @{e_bad_str} # 0464
+MOV EDX, 38 # 046b
+!JMP @{die} # 0470
+41 0f b6 04 1c # 0475 movzx eax,byte [r12+rbx]
+3c 22 # 047a '"'
+!JZ @{ls_end} # 047c
+3c 20 # 0482 reject control < 0x20 (incl CR/LF/NUL)
+72 de # 0484
+3c 5c # 0486 '\'
+74 08 # 0488
+48 ff c3 # 048a rbx++
+41 ff c6 # 048d col++
+eb 4d # 0490
+48 ff c3 # 0492 skip '\'
+41 ff c6 # 0495 col++
+49 3b 1f # 0498 cmp rbx,[r15+0x00]
+73 c7 # 049b
+41 0f b6 04 1c # 049d movzx eax,byte [r12+rbx]
+48 ff c3 # 04a2 rbx++
+41 ff c6 # 04a5 col++
+3c 6e # 04a8 'n'
+74 29 # 04aa
+3c 72 # 04ac 'r'
+74 29 # 04ae
+3c 74 # 04b0 't'
+74 29 # 04b2
+3c 5c # 04b4 '\'
+74 27 # 04b6
+3c 22 # 04b8 '"'
+74 23 # 04ba
+45 89 6f 48 # 04bc line
+45 89 77 50 # 04c0 col
+!LEA RSI, @{e_bad_esc} # 04c4
+MOV EDX, 23 # 04cb
+!JMP @{die} # 04d0
+b0 0a # 04d5 LF
+eb 06 # 04d7
+b0 0d # 04d9 CR
+eb 02 # 04db
+b0 09 # 04dd TAB
+49 8b 57 18 # 04df rdx = strpool_len
+48 81 fa 00 00 01 00 # 04e3 cmp rdx,0x10000
+72 11 # 04ea
+!LEA RSI, @{e_str_big} # 04ec
+MOV EDX, 38 # 04f3
+!JMP @{die} # 04f8
+41 88 84 14 00 10 03 00 # 04fd mov [r12+rdx+0x31000],al
+48 ff c2 # 0505 inc rdx
+49 89 57 18 # 0508 mov [r15+0x18],rdx
+41 ff c1 # 050c inc r9d
+!JMP @{ls_loop} # 050f
+:{ls_end}
+48 ff c3 # 0514 skip closing '"'
+41 ff c6 # 0517 col++
+MOV EDI, 4 # 051a
+45 31 d2 # 051f r10d = 0
+!CALL @{push_tok} # 0522
+!JMP @{lex_loop} # 0527
+:{lex_int}
+49 89 d8 # 052c r8 = start off
+45 31 c9 # 052f r9 = value = 0
+49 3b 1f # 0532 cmp rbx,[r15+0x00]
+73 52 # 0535
+41 0f b6 04 1c # 0537 movzx eax,byte [r12+rbx]
+3c 30 # 053c '0'
+72 2f # 053e
+3c 39 # 0540 '9'
+77 2b # 0542
+2c 30 # 0544 al -= '0'
+4d 6b c9 0a # 0546 imul r9,r9,10 (prev r9 <= 0x7fffffff)
+49 01 c1 # 054a add r9,rax
+49 81 f9 ff ff ff 7f # 054d cmp r9,0x7fffffff
+76 11 # 0554
+!LEA RSI, @{e_int_ovf} # 0556
+MOV EDX, 32 # 055d
+!JMP @{die} # 0562
+48 ff c3 # 0567 rbx++
+41 ff c6 # 056a col++
+eb c3 # 056d
+!CALL @{is_id_start} # 056f
+85 d2 # 0574 test edx,edx
+74 11 # 0576
+!LEA RSI, @{e_bad_int} # 0578
+MOV EDX, 25 # 057f
+!JMP @{die} # 0584
+MOV EDI, 3 # 0589
+45 31 d2 # 058e r10d = 0
+!CALL @{push_tok} # 0591
+!JMP @{lex_loop} # 0596
+:{lex_ident}
+49 89 d8 # 059b r8 = start off
+49 3b 1f # 059e cmp rbx,[r15+0x00]
+73 16 # 05a1
+41 0f b6 04 1c # 05a3 movzx eax,[r12+rbx]
+!CALL @{is_id_cont} # 05a8
+85 d2 # 05ad test edx,edx
+74 08 # 05af
+48 ff c3 # 05b1 rbx++
+41 ff c6 # 05b4 col++
+eb e5 # 05b7
+49 89 d9 # 05b9 r9 = rbx
+4d 29 c1 # 05bc r9 = len
+49 83 f9 30 # 05bf cmp r9,48
+76 11 # 05c3
+!LEA RSI, @{e_id_big} # 05c5
+MOV EDX, 27 # 05cc
+!JMP @{die} # 05d1
+4b 8d 34 04 # 05d6 rsi = r12 + r8 (ident ptr)
+44 89 c9 # 05da ecx = r9d (ident len)
+!LEA RDI, @{kw_table} # 05dd
+45 31 d2 # 05e4 r10d = 0 (table idx)
+41 83 fa 10 # 05e7 cmp r10d,16
+73 31 # 05eb
+0f b6 17 # 05ed edx = entry len
+48 83 c7 02 # 05f0 rdi += 2 (name ptr)
+!CALL @{str_eq} # 05f4
+48 83 ef 02 # 05f9 rdi -= 2
+85 c0 # 05fd test eax,eax
+75 09 # 05ff
+48 83 c7 0c # 0601 rdi += 12
+41 ff c2 # 0605 r10d++
+eb dd # 0608
+44 0f b6 57 01 # 060a r10d = kw_id
+MOV EDI, 2 # 060f
+!CALL @{push_tok} # 0614
+!JMP @{lex_loop} # 0619
+45 31 d2 # 061e r10d = 0
+MOV EDI, 1 # 0621
+!CALL @{push_tok} # 0626
+!JMP @{lex_loop} # 062b
+:{lex_punct}
+41 0f b6 04 1c # 0630 al = cur char
+31 c9 # 0635 cl = next char (0 if EOF)
+48 8d 73 01 # 0637 rsi = rbx + 1
+49 3b 37 # 063b cmp rsi,[r15+0x00]
+73 05 # 063e
+41 0f b6 0c 34 # 0640 ecx = [r12+rsi]
+48 ff c3 # 0645 consume 1st char
+41 ff c6 # 0648 col++
+45 31 c0 # 064b r8d=0
+45 31 c9 # 064e r9d=0
+45 31 d2 # 0651 r10d=0
+3c 3d # 0654 '='
+75 1f # 0656
+80 f9 3d # 0658 next '='?
+75 10 # 065b
+48 ff c3 # 065d consume 2nd
+41 ff c6 # 0660 col++
+MOV EDI, 11 # 0663
+!JMP @{lp_emit_j} # 0668
+MOV EDI, 10 # 066d
+!JMP @{lp_emit_j} # 0672
+3c 21 # 0677 '!'
+75 19 # 0679
+80 f9 3d # 067b next '='?
+!JNZ @{lp_bad_j} # 067e
+48 ff c3 # 0684 consume 2nd
+41 ff c6 # 0687 col++
+MOV EDI, 12 # 068a
+!JMP @{lp_emit_j} # 068f
+3c 3c # 0694 '<'
+75 1f # 0696
+80 f9 3d # 0698 next '='?
+75 10 # 069b
+48 ff c3 # 069d consume 2nd
+41 ff c6 # 06a0 col++
+MOV EDI, 14 # 06a3
+!JMP @{lp_emit_j} # 06a8
+MOV EDI, 13 # 06ad
+!JMP @{lp_emit_j} # 06b2
+3c 3e # 06b7 '>'
+75 1f # 06b9
+80 f9 3d # 06bb next '='?
+75 10 # 06be
+48 ff c3 # 06c0 consume 2nd
+41 ff c6 # 06c3 col++
+MOV EDI, 16 # 06c6
+!JMP @{lp_emit_j} # 06cb
+MOV EDI, 15 # 06d0
+!JMP @{lp_emit_j} # 06d5
+3c 3b # 06da ';'
+75 0a # 06dc
+MOV EDI, 5 # 06de
+!JMP @{lp_emit_j} # 06e3
+3c 2e # 06e8 '.'
+75 0a # 06ea
+MOV EDI, 6 # 06ec
+!JMP @{lp_emit_j} # 06f1
+3c 2c # 06f6 ','
+75 0a # 06f8
+MOV EDI, 7 # 06fa
+!JMP @{lp_emit_j} # 06ff
+3c 28 # 0704 '('
+75 0a # 0706
+MOV EDI, 8 # 0708
+!JMP @{lp_emit_j} # 070d
+3c 29 # 0712 ')'
+75 0a # 0714
+MOV EDI, 9 # 0716
+!JMP @{lp_emit_j} # 071b
+3c 2b # 0720 '+'
+75 0a # 0722
+MOV EDI, 17 # 0724
+!JMP @{lp_emit_j} # 0729
+3c 2d # 072e '-'
+75 0a # 0730
+MOV EDI, 18 # 0732
+!JMP @{lp_emit_j} # 0737
+3c 2a # 073c '*'
+75 0a # 073e
+MOV EDI, 19 # 0740
+!JMP @{lp_emit_j} # 0745
+3c 25 # 074a '%'
+75 0a # 074c
+MOV EDI, 21 # 074e
+!JMP @{lp_emit_j} # 0753
+:{lp_bad_j}
+!LEA RSI, @{e_bad_char} # 0758
+MOV EDX, 20 # 075f
+!JMP @{die} # 0764
+:{lp_emit_j}
+!CALL @{push_tok} # 0769
+!JMP @{lex_loop} # 076e
+:{lex_eof}
+45 89 6f 48 # 0773 line
+45 89 77 50 # 0777 col
+MOV EDI, 0 # 077b
+45 31 c0 # 0780 r8d=0
+45 31 c9 # 0783 r9d=0
+45 31 d2 # 0786 r10d=0
+!CALL @{push_tok} # 0789
+RET # 078e
+
+:{peek_tok}
+49 8b 47 10 # 078f rax = tok_pos
+48 c1 e0 05 # 0793 shl rax,5
+49 8d 84 04 00 10 01 00 # 0797 lea rax,[r12+rax+0x11000]
+8b 48 04 # 079f ecx = line
+41 89 4f 48 # 07a2 state.line = ecx
+8b 48 08 # 07a6 ecx = col
+41 89 4f 50 # 07a9 state.col = ecx
+RET # 07ad
+:{adv_tok}
+49 8b 47 10 # 07ae rax = tok_pos
+48 ff c0 # 07b2 inc rax
+49 89 47 10 # 07b5 state.tok_pos = rax
+RET # 07b9
+:{tok_eq_lit}
+8b 48 0c # 07ba ecx = tok.off
+49 8d 34 0c # 07bd rsi = r12 + rcx
+8b 48 10 # 07c1 ecx = tok.len
+!JMP @{str_eq} # 07c4
+:{expect_kind}
+!PUSH RDI # 07c9
+!PUSH RSI # 07ca
+!PUSH RDX # 07cb
+!CALL @{peek_tok} # 07cc
+48 8b 4c 24 10 # 07d1 rcx = expected kind
+3b 08 # 07d6 cmp ecx,[rax+0]
+74 08 # 07d8
+!POP RDX # 07da
+!POP RSI # 07db
+!POP RDI # 07dc
+!JMP @{die} # 07dd
+!POP RDX # 07e2
+!POP RSI # 07e3
+!POP RDI # 07e4
+!PUSH RAX # 07e5
+!CALL @{adv_tok} # 07e6
+!POP RAX # 07eb
+RET # 07ec
+:{expect_kw}
+!PUSH RDI # 07ed
+!PUSH RSI # 07ee
+!PUSH RDX # 07ef
+!CALL @{peek_tok} # 07f0
+83 38 02 # 07f5 cmp [rax+0],TOK_KW
+75 0a # 07f8
+48 8b 4c 24 10 # 07fa rcx = expected kw_id
+3b 48 14 # 07ff cmp ecx,[rax+20]
+74 08 # 0802
+!POP RDX # 0804
+!POP RSI # 0805
+!POP RDI # 0806
+!JMP @{die} # 0807
+!POP RDX # 080c
+!POP RSI # 080d
+!POP RDI # 080e
+!PUSH RAX # 080f
+!CALL @{adv_tok} # 0810
+!POP RAX # 0815
+RET # 0816
+:{require_i32}
+!CALL @{peek_tok} # 0817
+83 38 01 # 081c TOK_IDENT?
+75 1a # 081f
+!LEA RDI, @{s_i32} # 0821
+MOV EDX, 3 # 0828
+!CALL @{tok_eq_lit} # 082d
+85 c0 # 0832 test eax,eax
+74 05 # 0834
+!JMP @{adv_tok} # 0836
+!LEA RSI, @{e_exp_type} # 083b
+MOV EDX, 37 # 0842
+!JMP @{die} # 0847
+
+:{emit_bytes}
+49 8b 47 28 # 084c rax = code_len
+89 ca # 0850 edx = ecx
+48 01 c2 # 0852 rdx = code_len + len
+48 81 fa 00 00 02 00 # 0855 cmp rdx,0x20000
+76 11 # 085c
+!LEA RSI, @{e_code_big} # 085e
+MOV EDX, 39 # 0865
+!JMP @{die} # 086a
+49 8d bc 04 00 20 04 00 # 086f rdi = r12 + code_len + 0x42000
+49 89 57 28 # 0877 state.code_len = rdx
+fc # 087b cld
+f3 a4 # 087c rep movsb
+RET # 087e
+:{emit_byte}
+49 8b 57 28 # 087f rdx = code_len
+48 81 fa 00 00 02 00 # 0883 cmp rdx,0x20000
+72 11 # 088a
+!LEA RSI, @{e_code_big} # 088c
+MOV EDX, 39 # 0893
+!JMP @{die} # 0898
+41 88 84 14 00 20 04 00 # 089d mov [r12+rdx+0x42000],al
+48 ff c2 # 08a5 inc rdx
+49 89 57 28 # 08a8 state.code_len = rdx
+RET # 08ac
+:{emit_u32}
+49 8b 57 28 # 08ad rdx = code_len
+48 8d 4a 04 # 08b1 rcx = rdx + 4
+48 81 f9 00 00 02 00 # 08b5 cmp rcx,0x20000
+76 11 # 08bc
+!LEA RSI, @{e_code_big} # 08be
+MOV EDX, 39 # 08c5
+!JMP @{die} # 08ca
+41 89 84 14 00 20 04 00 # 08cf mov [r12+rdx+0x42000],eax
+49 89 4f 28 # 08d7 state.code_len = rcx
+RET # 08db
+:{patch_u32}
+89 f9 # 08dc ecx = edi
+41 89 84 0c 00 20 04 00 # 08de mov [r12+rcx+0x42000],eax
+RET # 08e6
+:{add_data}
+49 8b 47 30 # 08e7 rax = data_len
+89 ca # 08eb edx = ecx
+48 01 c2 # 08ed rdx = data_len + len
+48 81 fa 00 00 01 00 # 08f0 cmp rdx,0x10000
+76 11 # 08f7
+!LEA RSI, @{e_data_big} # 08f9
+MOV EDX, 38 # 0900
+!JMP @{die} # 0905
+49 8d bc 04 00 20 06 00 # 090a rdi = r12 + data_len + 0x62000
+49 89 57 30 # 0912 state.data_len = rdx
+!PUSH RAX # 0916
+fc # 0917 cld
+f3 a4 # 0918 rep movsb
+!POP RAX # 091a
+RET # 091b
+:{add_patch}
+49 8b 4f 38 # 091c rcx = patch_count
+48 81 f9 00 04 00 00 # 0920 cmp rcx,1024
+72 11 # 0927
+!LEA RSI, @{e_patch_big} # 0929
+MOV EDX, 34 # 0930
+!JMP @{die} # 0935
+48 89 cf # 093a rdi = rcx
+48 c1 e7 04 # 093d shl rdi,4 (*16)
+41 89 84 3c 00 20 07 00 # 0941 mov [r12+rdi+0x72000],eax
+41 89 94 3c 04 20 07 00 # 0949 mov [r12+rdi+0x72004],edx
+48 ff c1 # 0951 inc rcx
+49 89 4f 38 # 0954 state.patch_count = rcx
+RET # 0958
+:{emit_write}
+85 c9 # 0959 test ecx,ecx
+75 01 # 095b
+RET # 095d
+!PUSH RCX # 095e save str_len
+89 c6 # 095f esi = strpool_off
+49 8d b4 34 00 10 03 00 # 0961 rsi = r12 + strpool_off + 0x31000
+!CALL @{add_data} # 0969 eax = data_off
+!PUSH RAX # 096e save data_off
+b0 48 # 096f REX.W
+!CALL @{emit_byte} # 0971
+b0 8d # 0976 LEA
+!CALL @{emit_byte} # 0978
+b0 35 # 097d ModRM [rip+disp32] -> rsi
+!CALL @{emit_byte} # 097f
+49 8b 47 28 # 0984 eax = code_patch_off
+!POP RDX # 0988 edx = data_off
+!CALL @{add_patch} # 0989
+XOR EAX, EAX # 098e
+!CALL @{emit_u32} # 0990
+b0 ba # 0995 mov edx,imm32
+!CALL @{emit_byte} # 0997
+!POP RAX # 099c eax = str_len
+!CALL @{emit_u32} # 099d
+!LEA RSI, @{wloop_tmpl} # 09a2
+MOV ECX, 45 # 09a9
+!JMP @{emit_bytes} # 09ae
+:{emit_give}
+b0 89 # 09b3 mov edi,eax (89 c7)
+!CALL @{emit_byte} # 09b5
+b0 c7 # 09ba
+!CALL @{emit_byte} # 09bc
+b0 b8 # 09c1 mov eax,60
+!CALL @{emit_byte} # 09c3
+MOV EAX, 60 # 09c8
+!CALL @{emit_u32} # 09cd
+b0 0f # 09d2 syscall
+!CALL @{emit_byte} # 09d4
+b0 05 # 09d9
+!JMP @{emit_byte} # 09db
+
+
+:{parse_path}
+MOV EDI, 1 # 09e0
+!LEA RSI, @{e_exp_id} # 09e5
+MOV EDX, 19 # 09ec
+!CALL @{expect_kind} # 09f1
+!CALL @{peek_tok} # 09f6
+83 38 06 # 09fb '.'
+75 1d # 09fe
+!CALL @{adv_tok} # 0a00
+MOV EDI, 1 # 0a05
+!LEA RSI, @{e_exp_id} # 0a0a
+MOV EDX, 19 # 0a11
+!CALL @{expect_kind} # 0a16
+eb d9 # 0a1b
+RET # 0a1d
+:{parse_write_stmt}
+!CALL @{peek_tok} # 0a1e
+!LEA RDI, @{s_stdout} # 0a23
+MOV EDX, 6 # 0a2a
+!CALL @{tok_eq_lit} # 0a2f
+85 c0 # 0a34 test eax,eax
+75 11 # 0a36
+!LEA RSI, @{e_bad_call} # 0a38
+MOV EDX, 46 # 0a3f
+!JMP @{die} # 0a44
+!CALL @{adv_tok} # 0a49
+MOV EDI, 6 # 0a4e
+!LEA RSI, @{e_bad_call} # 0a53
+MOV EDX, 46 # 0a5a
+!CALL @{expect_kind} # 0a5f
+!CALL @{peek_tok} # 0a64
+83 38 01 # 0a69 TOK_IDENT?
+74 11 # 0a6c
+!LEA RSI, @{e_bad_call} # 0a6e
+MOV EDX, 46 # 0a75
+!JMP @{die} # 0a7a
+!LEA RDI, @{s_write} # 0a7f
+MOV EDX, 5 # 0a86
+!CALL @{tok_eq_lit} # 0a8b
+85 c0 # 0a90 test eax,eax
+75 11 # 0a92
+!LEA RSI, @{e_bad_call} # 0a94
+MOV EDX, 46 # 0a9b
+!JMP @{die} # 0aa0
+!CALL @{adv_tok} # 0aa5
+49 83 7f 40 00 # 0aaa cmp [r15+0x40],0
+75 11 # 0aaf
+!LEA RSI, @{e_no_acc} # 0ab1
+MOV EDX, 30 # 0ab8
+!JMP @{die} # 0abd
+MOV EDI, 8 # 0ac2
+!LEA RSI, @{e_exp_lp} # 0ac7
+MOV EDX, 12 # 0ace
+!CALL @{expect_kind} # 0ad3
+MOV EDI, 4 # 0ad8
+!LEA RSI, @{e_exp_str} # 0add
+MOV EDX, 23 # 0ae4
+!CALL @{expect_kind} # 0ae9
+!PUSH RAX # 0aee save STR token
+MOV EDI, 9 # 0aef
+!LEA RSI, @{e_exp_rp} # 0af4
+MOV EDX, 12 # 0afb
+!CALL @{expect_kind} # 0b00
+MOV EDI, 5 # 0b05
+!LEA RSI, @{e_exp_semi} # 0b0a
+MOV EDX, 12 # 0b11
+!CALL @{expect_kind} # 0b16
+!POP RAX # 0b1b
+8b 48 10 # 0b1c ecx = str len
+8b 40 0c # 0b1f eax = strpool off
+!JMP @{emit_write} # 0b22
+:{parse_body}
+!PUSH RBX # 0b27
+XOR EBX, EBX # 0b28 did_return = 0
+:{pb_loop}
+!CALL @{peek_tok} # 0b2a
+8b 08 # 0b2f ecx = kind
+83 f9 02 # 0b31 KW?
+75 2f # 0b34
+8b 50 14 # 0b36 edx = kw_id
+83 fa 0c # 0b39 'end'
+!JZ @{pb_done} # 0b3c
+83 fa 0b # 0b42 'otherwise'
+!JZ @{pb_done} # 0b45
+83 fa 08 # 0b4b 'give'
+!JZ @{pb_give} # 0b4e
+!LEA RSI, @{e_bad_stmt} # 0b54
+MOV EDX, 35 # 0b5b
+!JMP @{die} # 0b60
+83 f9 01 # 0b65 IDENT?
+74 11 # 0b68
+!LEA RSI, @{e_bad_stmt} # 0b6a
+MOV EDX, 35 # 0b71
+!JMP @{die} # 0b76
+!CALL @{parse_write_stmt} # 0b7b
+!JMP @{pb_loop} # 0b80
+:{pb_give}
+!CALL @{adv_tok} # 0b85
+MOV EDI, 3 # 0b8a
+!LEA RSI, @{e_bad_expr} # 0b8f
+MOV EDX, 33 # 0b96
+!CALL @{expect_kind} # 0b9b
+!PUSH RAX # 0ba0
+MOV EDI, 5 # 0ba1
+!LEA RSI, @{e_exp_semi} # 0ba6
+MOV EDX, 12 # 0bad
+!CALL @{expect_kind} # 0bb2
+!POP RAX # 0bb7
+8b 40 10 # 0bb8 eax = int value
+!PUSH RAX # 0bbb
+b0 b8 # 0bbc mov eax,imm32
+!CALL @{emit_byte} # 0bbe
+!POP RAX # 0bc3
+!CALL @{emit_u32} # 0bc4
+!CALL @{emit_give} # 0bc9
+MOV EBX, 1 # 0bce did_return = 1
+!JMP @{pb_loop} # 0bd3
+:{pb_done}
+!MOV EAX, EBX # 0bd8
+!POP RBX # 0bda
+RET # 0bdb
+:{parse_program}
+MOV EDI, 0 # 0bdc
+!LEA RSI, @{e_exp_unit} # 0be1
+MOV EDX, 15 # 0be8
+!CALL @{expect_kw} # 0bed
+!CALL @{parse_path} # 0bf2
+MOV EDI, 5 # 0bf7
+!LEA RSI, @{e_exp_semi} # 0bfc
+MOV EDX, 12 # 0c03
+!CALL @{expect_kind} # 0c08
+:{pp_acc_loop}
+!CALL @{peek_tok} # 0c0d
+83 38 02 # 0c12 KW?
+!JNZ @{pp_entry} # 0c15
+83 78 14 01 # 0c1b 'access'?
+!JNZ @{pp_entry} # 0c1f
+!CALL @{adv_tok} # 0c25
+!CALL @{peek_tok} # 0c2a
+83 38 01 # 0c2f TOK_IDENT?
+!JNZ @{pp_bad_acc} # 0c32
+!LEA RDI, @{s_stdout} # 0c38
+MOV EDX, 6 # 0c3f
+!CALL @{tok_eq_lit} # 0c44
+85 c0 # 0c49 test eax,eax
+!JZ @{pp_bad_acc} # 0c4b
+!CALL @{adv_tok} # 0c51
+MOV EDI, 6 # 0c56
+!LEA RSI, @{e_bad_acc} # 0c5b
+MOV EDX, 30 # 0c62
+!CALL @{expect_kind} # 0c67
+!CALL @{peek_tok} # 0c6c
+83 38 01 # 0c71 TOK_IDENT?
+!JNZ @{pp_bad_acc} # 0c74
+!LEA RDI, @{s_write} # 0c7a
+MOV EDX, 5 # 0c81
+!CALL @{tok_eq_lit} # 0c86
+85 c0 # 0c8b test eax,eax
+!JZ @{pp_bad_acc} # 0c8d
+!CALL @{adv_tok} # 0c93
+MOV EDI, 5 # 0c98
+!LEA RSI, @{e_bad_acc} # 0c9d
+MOV EDX, 30 # 0ca4
+!CALL @{expect_kind} # 0ca9
+49 83 7f 40 00 # 0cae duplicate?
+74 11 # 0cb3
+!LEA RSI, @{e_dup_acc} # 0cb5
+MOV EDX, 29 # 0cbc
+!JMP @{die} # 0cc1
+49 c7 47 40 01 00 00 00 # 0cc6 has_stdout_write = 1
+!JMP @{pp_acc_loop} # 0cce
+:{pp_bad_acc}
+!LEA RSI, @{e_bad_acc} # 0cd3
+MOV EDX, 30 # 0cda
+!JMP @{die} # 0cdf
+:{pp_entry}
+!CALL @{peek_tok} # 0ce4
+83 38 02 # 0ce9 KW?
+75 17 # 0cec
+83 78 14 02 # 0cee 'routine'?
+75 11 # 0cf2
+!LEA RSI, @{e_no_routine} # 0cf4
+MOV EDX, 30 # 0cfb
+!JMP @{die} # 0d00
+MOV EDI, 3 # 0d05
+!LEA RSI, @{e_exp_entry} # 0d0a
+MOV EDX, 16 # 0d11
+!CALL @{expect_kw} # 0d16
+MOV EDI, 1 # 0d1b
+!LEA RSI, @{e_exp_id} # 0d20
+MOV EDX, 19 # 0d27
+!CALL @{expect_kind} # 0d2c
+MOV EDI, 5 # 0d31
+!LEA RSI, @{e_exp_ret} # 0d36
+MOV EDX, 18 # 0d3d
+!CALL @{expect_kw} # 0d42
+!CALL @{require_i32} # 0d47
+!CALL @{parse_body} # 0d4c
+!PUSH RAX # 0d51 save did_return
+MOV EDI, 12 # 0d52
+!LEA RSI, @{e_exp_end} # 0d57
+MOV EDX, 14 # 0d5e
+!CALL @{expect_kw} # 0d63
+MOV EDI, 0 # 0d68
+!LEA RSI, @{e_exp_eof} # 0d6d
+MOV EDX, 25 # 0d74
+!CALL @{expect_kind} # 0d79
+!POP RAX # 0d7e
+85 c0 # 0d7f did_return == 1?
+75 11 # 0d81
+!LEA RSI, @{e_no_give} # 0d83
+MOV EDX, 35 # 0d8a
+!JMP @{die} # 0d8f
+RET # 0d94
+
+:{emit_elf}
+49 8b 5f 28 # 0d95 rbx = code_len
+4d 8b 47 38 # 0d99 r8 = patch_count
+45 31 c9 # 0d9d r9d = 0
+4d 39 c1 # 0da0 cmp r9,r8
+73 31 # 0da3
+4c 89 cf # 0da5 rdi = r9
+48 c1 e7 04 # 0da8 shl rdi,4
+41 8b 8c 3c 00 20 07 00 # 0dac ecx = code_patch_off
+41 8b 94 3c 04 20 07 00 # 0db4 edx = data_off
+48 89 d8 # 0dbc rax = code_len
+48 01 d0 # 0dbf rax = code_len + data_off
+48 8d 71 04 # 0dc2 rsi = code_patch_off + 4
+48 29 f0 # 0dc6 rax = disp
+41 89 84 0c 00 20 04 00 # 0dc9 mov [r12+rcx+0x42000],eax
+49 ff c1 # 0dd1 inc r9
+eb ca # 0dd4
+!LEA RSI, @{ehdr_tmpl} # 0dd6
+49 8d bc 24 00 70 07 00 # 0ddd rdi = r12 + 0x77000
+MOV ECX, 176 # 0de5
+fc # 0dea cld
+f3 a4 # 0deb rep movsb
+49 8b 47 28 # 0ded rax = code_len
+49 03 47 30 # 0df1 rax += data_len
+48 05 b0 00 00 00 # 0df5 rax += 176
+49 89 84 24 60 70 07 00 # 0dfb p_filesz
+49 89 84 24 68 70 07 00 # 0e03 p_memsz
+MOV EDI, 1 # 0e0b
+49 8d b4 24 00 70 07 00 # 0e10 rsi = ehdr
+MOV EDX, 176 # 0e18
+!CALL @{write_all} # 0e1d
+MOV EDI, 1 # 0e22
+49 8d b4 24 00 20 04 00 # 0e27 rsi = code
+49 8b 57 28 # 0e2f rdx = code_len
+!CALL @{write_all} # 0e33
+MOV EDI, 1 # 0e38
+49 8d b4 24 00 20 06 00 # 0e3d rsi = data
+49 8b 57 30 # 0e45 rdx = data_len
+!JMP @{write_all} # 0e49
+
+:{kw_table}
+04 00 75 6e 69 74 00 00 00 00 00 00 # 0e4e kw 0: unit
+06 01 61 63 63 65 73 73 00 00 00 00 # 0e5a kw 1: access
+07 02 72 6f 75 74 69 6e 65 00 00 00 # 0e66 kw 2: routine
+05 03 65 6e 74 72 79 00 00 00 00 00 # 0e72 kw 3: entry
+02 04 6f 66 00 00 00 00 00 00 00 00 # 0e7e kw 4: of
+07 05 72 65 74 75 72 6e 73 00 00 00 # 0e8a kw 5: returns
+04 06 62 69 6e 64 00 00 00 00 00 00 # 0e96 kw 6: bind
+04 07 76 61 72 79 00 00 00 00 00 00 # 0ea2 kw 7: vary
+04 08 67 69 76 65 00 00 00 00 00 00 # 0eae kw 8: give
+04 09 77 68 65 6e 00 00 00 00 00 00 # 0eba kw 9: when
+04 0a 74 68 65 6e 00 00 00 00 00 00 # 0ec6 kw 10: then
+09 0b 6f 74 68 65 72 77 69 73 65 00 # 0ed2 kw 11: otherwise
+03 0c 65 6e 64 00 00 00 00 00 00 00 # 0ede kw 12: end
+03 0d 6e 6f 74 00 00 00 00 00 00 00 # 0eea kw 13: not
+04 0e 74 72 75 65 00 00 00 00 00 00 # 0ef6 kw 14: true
+05 0f 66 61 6c 73 65 00 00 00 00 00 # 0f02 kw 15: false
+:{wloop_tmpl}
+b8 01 00 00 00 bf 01 00 00 00 0f 05 48 83 f8 fc 74 ee 48 85 c0 7e 0a 48 01 c6 48 29 c2 75 e1 eb 0c bf 01 00 00 00 b8 3c 00 00 00 0f 05 # 0f0e stdout write_all loop (45 bytes)
+:{ehdr_tmpl}
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # 0f3b ehdr+00
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # 0f4b ehdr+10
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0f5b ehdr+20
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0f6b ehdr+30
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0f7b ehdr+40
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0f8b ehdr+50
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0f9b ehdr+60
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0fab ehdr+70
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0fbb ehdr+80
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0fcb ehdr+90
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # 0fdb ehdr+a0
+:{e_io_mmap}
+69 6f 20 65 72 72 6f 72 3a 20 6d 6d 61 70 20 66 61 69 6c 65 64 # 0feb 'io error: mmap failed'
+:{e_io_read}
+69 6f 20 65 72 72 6f 72 3a 20 72 65 61 64 20 66 61 69 6c 65 64 # 1000 'io error: read failed'
+:{e_io_write}
+69 6f 20 65 72 72 6f 72 3a 20 77 72 69 74 65 20 66 61 69 6c 65 64 # 1015 'io error: write failed'
+:{e_in_big}
+69 6e 70 75 74 20 65 78 63 65 65 64 73 20 36 35 35 33 36 20 62 79 74 65 73 # 102b 'input exceeds 65536 bytes'
+:{e_tok_big}
+74 6f 6f 20 6d 61 6e 79 20 74 6f 6b 65 6e 73 20 28 6d 61 78 20 34 30 39 35 29 # 1044 'too many tokens (max 4095)'
+:{e_str_big}
+73 74 72 69 6e 67 20 70 6f 6f 6c 20 6f 76 65 72 66 6c 6f 77 20 28 6d 61 78 20 36 35 35 33 36 20 62 79 74 65 73 29 # 105e 'string pool overflow (max 65536 bytes)'
+:{e_code_big}
+63 6f 64 65 20 62 75 66 66 65 72 20 6f 76 65 72 66 6c 6f 77 20 28 6d 61 78 20 31 33 31 30 37 32 20 62 79 74 65 73 29 # 1084 'code buffer overflow (max 131072 bytes)'
+:{e_data_big}
+64 61 74 61 20 62 75 66 66 65 72 20 6f 76 65 72 66 6c 6f 77 20 28 6d 61 78 20 36 35 35 33 36 20 62 79 74 65 73 29 # 10ab 'data buffer overflow (max 65536 bytes)'
+:{e_patch_big}
+74 6f 6f 20 6d 61 6e 79 20 73 74 72 69 6e 67 20 70 61 74 63 68 65 73 20 28 6d 61 78 20 31 30 32 34 29 # 10d1 'too many string patches (max 1024)'
+:{e_var_big}
+74 6f 6f 20 6d 61 6e 79 20 76 61 72 69 61 62 6c 65 73 20 28 6d 61 78 20 36 34 29 # 10f3 'too many variables (max 64)'
+:{e_var_dup}
+64 75 70 6c 69 63 61 74 65 20 76 61 72 69 61 62 6c 65 20 64 65 63 6c 61 72 61 74 69 6f 6e # 110e 'duplicate variable declaration'
+:{e_var_undef}
+75 6e 64 65 63 6c 61 72 65 64 20 76 61 72 69 61 62 6c 65 # 112c 'undeclared variable'
+:{e_var_immut}
+63 61 6e 6e 6f 74 20 61 73 73 69 67 6e 20 74 6f 20 69 6d 6d 75 74 61 62 6c 65 20 62 69 6e 64 69 6e 67 # 113f 'cannot assign to immutable binding'
+:{e_bad_char}
+75 6e 65 78 70 65 63 74 65 64 20 63 68 61 72 61 63 74 65 72 # 1161 'unexpected character'
+:{e_bad_str}
+75 6e 74 65 72 6d 69 6e 61 74 65 64 20 6f 72 20 69 6e 76 61 6c 69 64 20 73 74 72 69 6e 67 20 6c 69 74 65 72 61 6c # 1175 'unterminated or invalid string literal'
+:{e_bad_esc}
+69 6e 76 61 6c 69 64 20 65 73 63 61 70 65 20 73 65 71 75 65 6e 63 65 # 119b 'invalid escape sequence'
+:{e_bad_int}
+6d 61 6c 66 6f 72 6d 65 64 20 69 6e 74 65 67 65 72 20 6c 69 74 65 72 61 6c # 11b2 'malformed integer literal'
+:{e_int_ovf}
+69 6e 74 65 67 65 72 20 6c 69 74 65 72 61 6c 20 6f 75 74 20 6f 66 20 69 33 32 20 72 61 6e 67 65 # 11cb 'integer literal out of i32 range'
+:{e_id_big}
+69 64 65 6e 74 69 66 69 65 72 20 65 78 63 65 65 64 73 20 34 38 20 62 79 74 65 73 # 11eb 'identifier exceeds 48 bytes'
+:{e_exp_unit}
+65 78 70 65 63 74 65 64 20 27 75 6e 69 74 27 # 1206 "expected 'unit'"
+:{e_exp_id}
+65 78 70 65 63 74 65 64 20 69 64 65 6e 74 69 66 69 65 72 # 1215 'expected identifier'
+:{e_exp_semi}
+65 78 70 65 63 74 65 64 20 27 3b 27 # 1228 "expected ';'"
+:{e_exp_dot}
+65 78 70 65 63 74 65 64 20 27 2e 27 # 1234 "expected '.'"
+:{e_exp_lp}
+65 78 70 65 63 74 65 64 20 27 28 27 # 1240 "expected '('"
+:{e_exp_rp}
+65 78 70 65 63 74 65 64 20 27 29 27 # 124c "expected ')'"
+:{e_exp_str}
+65 78 70 65 63 74 65 64 20 73 74 72 69 6e 67 20 6c 69 74 65 72 61 6c # 1258 'expected string literal'
+:{e_exp_eq}
+65 78 70 65 63 74 65 64 20 27 3d 27 # 126f "expected '='"
+:{e_exp_of}
+65 78 70 65 63 74 65 64 20 27 6f 66 27 # 127b "expected 'of'"
+:{e_exp_then}
+65 78 70 65 63 74 65 64 20 27 74 68 65 6e 27 # 1288 "expected 'then'"
+:{e_exp_end}
+65 78 70 65 63 74 65 64 20 27 65 6e 64 27 # 1297 "expected 'end'"
+:{e_exp_ret}
+65 78 70 65 63 74 65 64 20 27 72 65 74 75 72 6e 73 27 # 12a5 "expected 'returns'"
+:{e_exp_entry}
+65 78 70 65 63 74 65 64 20 27 65 6e 74 72 79 27 # 12b7 "expected 'entry'"
+:{e_exp_type}
+75 6e 73 75 70 70 6f 72 74 65 64 20 74 79 70 65 20 28 6f 6e 6c 79 20 69 33 32 20 73 75 70 70 6f 72 74 65 64 29 # 12c7 'unsupported type (only i32 supported)'
+:{e_exp_eof}
+75 6e 65 78 70 65 63 74 65 64 20 74 72 61 69 6c 69 6e 67 20 74 6f 6b 65 6e # 12ec 'unexpected trailing token'
+:{e_bad_acc}
+75 6e 73 75 70 70 6f 72 74 65 64 20 61 63 63 65 73 73 20 64 65 63 6c 61 72 61 74 69 6f 6e # 1305 'unsupported access declaration'
+:{e_dup_acc}
+64 75 70 6c 69 63 61 74 65 20 61 63 63 65 73 73 20 73 74 64 6f 75 74 2e 77 72 69 74 65 # 1323 'duplicate access stdout.write'
+:{e_no_acc}
+75 6e 64 65 63 6c 61 72 65 64 20 61 63 63 65 73 73 20 73 74 64 6f 75 74 2e 77 72 69 74 65 # 1340 'undeclared access stdout.write'
+:{e_bad_stmt}
+75 6e 65 78 70 65 63 74 65 64 20 6f 72 20 75 6e 73 75 70 70 6f 72 74 65 64 20 73 74 61 74 65 6d 65 6e 74 # 135e 'unexpected or unsupported statement'
+:{e_bad_call}
+75 6e 73 75 70 70 6f 72 74 65 64 20 63 61 6c 6c 20 28 6f 6e 6c 79 20 73 74 64 6f 75 74 2e 77 72 69 74 65 20 73 75 70 70 6f 72 74 65 64 29 # 1381 'unsupported call (only stdout.write supported)'
+:{e_bad_expr}
+69 6e 76 61 6c 69 64 20 6f 72 20 75 6e 73 75 70 70 6f 72 74 65 64 20 65 78 70 72 65 73 73 69 6f 6e # 13af 'invalid or unsupported expression'
+:{e_type_i32}
+74 79 70 65 20 6d 69 73 6d 61 74 63 68 3a 20 65 78 70 65 63 74 65 64 20 69 33 32 # 13d0 'type mismatch: expected i32'
+:{e_type_bool}
+74 79 70 65 20 6d 69 73 6d 61 74 63 68 3a 20 65 78 70 65 63 74 65 64 20 62 6f 6f 6c # 13eb 'type mismatch: expected bool'
+:{e_no_give}
+6d 69 73 73 69 6e 67 20 67 69 76 65 20 73 74 61 74 65 6d 65 6e 74 20 6f 6e 20 73 6f 6d 65 20 70 61 74 68 # 1407 'missing give statement on some path'
+:{e_no_routine}
+72 6f 75 74 69 6e 65 73 20 61 72 65 20 6e 6f 74 20 73 75 70 70 6f 72 74 65 64 20 79 65 74 # 142a 'routines are not supported yet'
+:{e_depth}
+65 78 70 72 65 73 73 69 6f 6e 20 6f 72 20 62 6c 6f 63 6b 20 6e 65 73 74 69 6e 67 20 74 6f 6f 20 64 65 65 70 # 1448 'expression or block nesting too deep'
+:{e_kw_err}
+75 6e 6b 6e 6f 77 6e 20 6f 72 20 75 6e 65 78 70 65 63 74 65 64 20 6b 65 79 77 6f 72 64 # 146c 'unknown or unexpected keyword'
+:{s_err_sep}
+3a 20 65 72 72 6f 72 3a 20 # 1489 ': error: '
+:{s_io_pfx}
+69 6f 20 65 72 72 6f 72 3a 20 # 1492 'io error: '
+:{s_colon}
+3a # 149c ':'
+:{s_nl}
+0a # 149d '\n'
+:{s_stdout}
+73 74 64 6f 75 74 # 149e 'stdout'
+:{s_write}
+77 72 69 74 65 # 14a4 'write'
+:{s_i32}
+69 33 32 # 14a9 'i32'
