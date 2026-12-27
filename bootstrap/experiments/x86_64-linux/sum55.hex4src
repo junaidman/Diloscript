@@ -1,0 +1,54 @@
+# Linux x86-64 ELF64 executable built by hex4.
+# Computes sum(1..10) in a subroutine, checks result == 55, prints "sum = 55\n", exits 0.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # 0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # 0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
+28 01 00 00 00 00 00 00 28 01 00 00 00 00 00 00 # 0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # 00a0
+
+:{entry}
+!CALL @{sum_1_to_10}  # 00b0
+!CMP EAX, 55          # 00b5
+!JNZ @{fail}          # 00bb
+MOV EAX, 1            # 00c1 sys_write
+MOV EDI, 1            # 00c6 stdout
+!LEA RSI, @{ok_msg}   # 00cb
+MOV EDX, 9            # 00d2
+SYSCALL               # 00d7
+!CMP EAX, 9           # 00d9
+!JNZ @{fail}          # 00df
+MOV EAX, 60           # 00e5 sys_exit
+XOR EDI, EDI          # 00ea status 0
+SYSCALL               # 00ec
+
+:{fail}
+MOV EAX, 60           # 00ee sys_exit
+MOV EDI, 1            # 00f3 status 1
+SYSCALL               # 00f8
+
+:{sum_1_to_10}
+!PUSH RBX             # 00fa
+!PUSH RBP             # 00fb
+XOR EAX, EAX          # 00fc sum = 0
+MOV ECX, 1            # 00fe i = 1
+
+:{loop_start}
+!CMP ECX, 10          # 0103
+!JG @{loop_done}      # 0109
+!ADD EAX, ECX         # 010f
+!ADD ECX, 1           # 0111
+!JMP @{loop_start}    # 0117
+
+:{loop_done}
+!POP RBP              # 011c
+!POP RBX              # 011d
+RET                   # 011e
+
+:{ok_msg}
+73 75 6d 20 3d 20 35 35 0a # 011f "sum = 55\n"

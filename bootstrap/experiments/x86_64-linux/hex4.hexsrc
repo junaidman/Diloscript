@@ -5,7 +5,7 @@
 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
 01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
 00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
-2f 08 00 00 00 00 00 00 2f 08 00 00 00 00 00 00 # 0060
+ad 0a 00 00 00 00 00 00 ad 0a 00 00 00 00 00 00 # 0060
 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
@@ -81,511 +81,670 @@ e9 @A # 0139
 0f 84 @E # 0187 sym_def
 3c 40 # 018d cmp al,'@'
 0f 84 @I # 018f sym_ref_tok
-e8 @J # 0195 classify_char
-85 d2 # 019a test edx,edx
-0f 84 @Z # 019c
-49 ff c8 # 01a2 dec r8
-e8 @K # 01a5 read_word
-45 85 db # 01aa test r11d,r11d
-0f 85 @G # 01ad mnemonic_word
-e9 @F # 01b3 hex_word
+3c 21 # 0195 cmp al,'!'
+0f 84 @R # 0197 bang_dispatch
+e8 @J # 019d classify_char
+85 d2 # 01a2 test edx,edx
+0f 84 @Z # 01a4
+49 ff c8 # 01aa dec r8
+e8 @K # 01ad read_word
+45 85 db # 01b2 test r11d,r11d
+0f 85 @G # 01b5 mnemonic_word
+e9 @F # 01bb hex_word
 
 :D # comment
-4d 39 e8 # 01b8 cmp r8,r13
-0f 83 @P # 01bb
-43 8a 04 04 # 01c1 mov al,byte [r12+r8]
-49 ff c0 # 01c5 inc r8
-3c 0a # 01c8 cmp al,LF
-0f 84 @C # 01ca
-3c 0d # 01d0 cmp al,CR
+4d 39 e8 # 01c0 cmp r8,r13
+0f 83 @P # 01c3
+43 8a 04 04 # 01c9 mov al,byte [r12+r8]
+49 ff c0 # 01cd inc r8
+3c 0a # 01d0 cmp al,LF
 0f 84 @C # 01d2
-e9 @D # 01d8
+3c 0d # 01d8 cmp al,CR
+0f 84 @C # 01da
+e9 @D # 01e0
 
 :E # sym_def
-41 83 fa ff # 01dd cmp r10d,-1
-0f 85 @Z # 01e1
-4d 39 e8 # 01e7 cmp r8,r13
-0f 83 @Z # 01ea
-43 0f b6 0c 04 # 01f0 movzx ecx,byte [r12+r8]
-80 f9 7b # 01f5 cmp cl,'{'
-74 2b # 01f8
-49 ff c0 # 01fa inc r8
-83 e9 41 # 01fd sub ecx,'A'
-83 f9 19 # 0200 cmp ecx,25
-0f 87 @Z # 0203
-85 db # 0209 test ebx,ebx
-0f 85 @C # 020b
-41 83 3c 8f ff # 0211 cmp dword [r15+rcx*4],-1
-0f 85 @Z # 0216 duplicate legacy label
-45 89 0c 8f # 021c mov dword [r15+rcx*4],r9d
-e9 @C # 0220
-e8 @W # 0225 parse_braced_name -> rsi,rcx
-85 db # 022a test ebx,ebx
-0f 85 @C # 022c pass 1 skips def
-41 8b 97 00 01 00 00 # 0232 mov edx,dword [r15+0x100]
-31 ed # 0239 xor ebp,ebp
-39 d5 # 023b cmp ebp,edx
-73 33 # 023d
-89 e8 # 023f mov eax,ebp
-c1 e0 06 # 0241 shl eax,6
-49 8d bc 07 00 10 00 00 # 0244 lea rdi,[r15+rax+0x1000]
-3b 4f 04 # 024c cmp ecx,dword [rdi+4]
-75 1d # 024f
-45 31 db # 0251 xor r11d,r11d
-49 39 cb # 0254 cmp r11,rcx
-0f 83 @Z # 0257 duplicate named symbol
-42 0f b6 04 1e # 025d movzx eax,byte [rsi+r11]
-42 3a 44 1f 08 # 0262 cmp al,byte [rdi+r11+8]
-75 05 # 0267
-49 ff c3 # 0269 inc r11
-eb e6 # 026c
-ff c5 # 026e inc ebp
-eb c9 # 0270
-81 fa 00 01 00 00 # 0272 cmp edx,256
-0f 83 @Z # 0278 symbol table full
-89 d0 # 027e mov eax,edx
-c1 e0 06 # 0280 shl eax,6
-49 8d bc 07 00 10 00 00 # 0283 lea rdi,[r15+rax+0x1000]
-44 89 0f # 028b mov dword [rdi],r9d
-89 4f 04 # 028e mov dword [rdi+4],ecx
-45 31 db # 0291 xor r11d,r11d
-49 39 cb # 0294 cmp r11,rcx
-73 0e # 0297
-42 8a 04 1e # 0299 mov al,byte [rsi+r11]
-42 88 44 1f 08 # 029d mov byte [rdi+r11+8],al
-49 ff c3 # 02a2 inc r11
-eb ed # 02a5
-ff c2 # 02a7 inc edx
-41 89 97 00 01 00 00 # 02a9 mov dword [r15+0x100],edx
-e9 @C # 02b0
+41 83 fa ff # 01e5 cmp r10d,-1
+0f 85 @Z # 01e9
+4d 39 e8 # 01ef cmp r8,r13
+0f 83 @Z # 01f2
+43 0f b6 0c 04 # 01f8 movzx ecx,byte [r12+r8]
+80 f9 7b # 01fd cmp cl,'{'
+74 2b # 0200
+49 ff c0 # 0202 inc r8
+83 e9 41 # 0205 sub ecx,'A'
+83 f9 19 # 0208 cmp ecx,25
+0f 87 @Z # 020b
+85 db # 0211 test ebx,ebx
+0f 85 @C # 0213
+41 83 3c 8f ff # 0219 cmp dword [r15+rcx*4],-1
+0f 85 @Z # 021e duplicate legacy label
+45 89 0c 8f # 0224 mov dword [r15+rcx*4],r9d
+e9 @C # 0228
+e8 @W # 022d parse_braced_name -> rsi,rcx
+85 db # 0232 test ebx,ebx
+0f 85 @C # 0234 pass 1 skips def
+41 8b 97 00 01 00 00 # 023a mov edx,dword [r15+0x100]
+31 ed # 0241 xor ebp,ebp
+39 d5 # 0243 cmp ebp,edx
+73 33 # 0245
+89 e8 # 0247 mov eax,ebp
+c1 e0 06 # 0249 shl eax,6
+49 8d bc 07 00 10 00 00 # 024c lea rdi,[r15+rax+0x1000]
+3b 4f 04 # 0254 cmp ecx,dword [rdi+4]
+75 1d # 0257
+45 31 db # 0259 xor r11d,r11d
+49 39 cb # 025c cmp r11,rcx
+0f 83 @Z # 025f duplicate named symbol
+42 0f b6 04 1e # 0265 movzx eax,byte [rsi+r11]
+42 3a 44 1f 08 # 026a cmp al,byte [rdi+r11+8]
+75 05 # 026f
+49 ff c3 # 0271 inc r11
+eb e6 # 0274
+ff c5 # 0276 inc ebp
+eb c9 # 0278
+81 fa 00 01 00 00 # 027a cmp edx,256
+0f 83 @Z # 0280 symbol table full
+89 d0 # 0286 mov eax,edx
+c1 e0 06 # 0288 shl eax,6
+49 8d bc 07 00 10 00 00 # 028b lea rdi,[r15+rax+0x1000]
+44 89 0f # 0293 mov dword [rdi],r9d
+89 4f 04 # 0296 mov dword [rdi+4],ecx
+45 31 db # 0299 xor r11d,r11d
+49 39 cb # 029c cmp r11,rcx
+73 0e # 029f
+42 8a 04 1e # 02a1 mov al,byte [rsi+r11]
+42 88 44 1f 08 # 02a5 mov byte [rdi+r11+8],al
+49 ff c3 # 02aa inc r11
+eb ed # 02ad
+ff c2 # 02af inc edx
+41 89 97 00 01 00 00 # 02b1 mov dword [r15+0x100],edx
+e9 @C # 02b8
 
 :I # sym_ref_tok
-41 83 fa ff # 02b5 cmp r10d,-1
-0f 85 @Z # 02b9
-49 ff c8 # 02bf dec r8
-e8 @U # 02c2 parse_label_ref -> eax=target
-e8 @V # 02c7 emit_rel32(eax)
-e9 @C # 02cc
+41 83 fa ff # 02bd cmp r10d,-1
+0f 85 @Z # 02c1
+49 ff c8 # 02c7 dec r8
+e8 @U # 02ca parse_label_ref -> eax=target
+e8 @V # 02cf emit_rel32(eax)
+e9 @C # 02d4
 
 :U # parse_label_ref
-4d 39 e8 # 02d1 cmp r8,r13
-0f 83 @Z # 02d4
-43 80 3c 04 40 # 02da cmp byte [r12+r8],'@'
-0f 85 @Z # 02df
-49 ff c0 # 02e5 inc r8
-4d 39 e8 # 02e8 cmp r8,r13
-0f 83 @Z # 02eb
-43 0f b6 0c 04 # 02f1 movzx ecx,byte [r12+r8]
-80 f9 7b # 02f6 cmp cl,'{'
-74 24 # 02f9
-49 ff c0 # 02fb inc r8
-83 e9 41 # 02fe sub ecx,'A'
-83 f9 19 # 0301 cmp ecx,25
-0f 87 @Z # 0304
-85 db # 030a test ebx,ebx
-74 0e # 030c
-41 8b 04 8f # 030e mov eax,dword [r15+rcx*4]
-83 f8 ff # 0312 cmp eax,-1
-0f 84 @Z # 0315 undefined legacy label
-RET # 031b
-XOR EAX, EAX # 031c
-RET # 031e
-e8 @W # 031f parse_braced_name -> rsi,rcx
-85 db # 0324 test ebx,ebx
-74 f4 # 0326
-41 8b 97 00 01 00 00 # 0328 mov edx,dword [r15+0x100]
-31 ed # 032f xor ebp,ebp
-39 d5 # 0331 cmp ebp,edx
-0f 83 @Z # 0333 undefined named symbol
-89 e8 # 0339 mov eax,ebp
-c1 e0 06 # 033b shl eax,6
-49 8d bc 07 00 10 00 00 # 033e lea rdi,[r15+rax+0x1000]
-3b 4f 04 # 0346 cmp ecx,dword [rdi+4]
-75 19 # 0349
-45 31 db # 034b xor r11d,r11d
-49 39 cb # 034e cmp r11,rcx
-73 15 # 0351
-42 0f b6 04 1e # 0353 movzx eax,byte [rsi+r11]
-42 3a 44 1f 08 # 0358 cmp al,byte [rdi+r11+8]
-75 05 # 035d
-49 ff c3 # 035f inc r11
-eb ea # 0362
-ff c5 # 0364 inc ebp
-eb c9 # 0366
-8b 07 # 0368 mov eax,dword [rdi]
-RET # 036a
+4d 39 e8 # 02d9 cmp r8,r13
+0f 83 @Z # 02dc
+43 80 3c 04 40 # 02e2 cmp byte [r12+r8],'@'
+0f 85 @Z # 02e7
+49 ff c0 # 02ed inc r8
+4d 39 e8 # 02f0 cmp r8,r13
+0f 83 @Z # 02f3
+43 0f b6 0c 04 # 02f9 movzx ecx,byte [r12+r8]
+80 f9 7b # 02fe cmp cl,'{'
+74 24 # 0301
+49 ff c0 # 0303 inc r8
+83 e9 41 # 0306 sub ecx,'A'
+83 f9 19 # 0309 cmp ecx,25
+0f 87 @Z # 030c
+85 db # 0312 test ebx,ebx
+74 0e # 0314
+41 8b 04 8f # 0316 mov eax,dword [r15+rcx*4]
+83 f8 ff # 031a cmp eax,-1
+0f 84 @Z # 031d undefined legacy label
+RET # 0323
+XOR EAX, EAX # 0324
+RET # 0326
+e8 @W # 0327 parse_braced_name -> rsi,rcx
+85 db # 032c test ebx,ebx
+74 f4 # 032e
+41 8b 97 00 01 00 00 # 0330 mov edx,dword [r15+0x100]
+31 ed # 0337 xor ebp,ebp
+39 d5 # 0339 cmp ebp,edx
+0f 83 @Z # 033b undefined named symbol
+89 e8 # 0341 mov eax,ebp
+c1 e0 06 # 0343 shl eax,6
+49 8d bc 07 00 10 00 00 # 0346 lea rdi,[r15+rax+0x1000]
+3b 4f 04 # 034e cmp ecx,dword [rdi+4]
+75 19 # 0351
+45 31 db # 0353 xor r11d,r11d
+49 39 cb # 0356 cmp r11,rcx
+73 15 # 0359
+42 0f b6 04 1e # 035b movzx eax,byte [rsi+r11]
+42 3a 44 1f 08 # 0360 cmp al,byte [rdi+r11+8]
+75 05 # 0365
+49 ff c3 # 0367 inc r11
+eb ea # 036a
+ff c5 # 036c inc ebp
+eb c9 # 036e
+8b 07 # 0370 mov eax,dword [rdi]
+RET # 0372
 
 :V # emit_rel32
-85 db # 036b test ebx,ebx
-74 19 # 036d
-89 c0 # 036f mov eax,eax (zero-ext 64-bit)
-49 8d 51 04 # 0371 lea rdx,[r9+4]
-48 29 d0 # 0375 sub rax,rdx
-48 63 d0 # 0378 movsxd rdx,eax
-48 39 d0 # 037b cmp rax,rdx
-0f 85 @Z # 037e rel32 overflow
-43 89 04 0e # 0384 mov dword [r14+r9],eax
-49 83 c1 04 # 0388 add r9,4
-RET # 038c
+85 db # 0373 test ebx,ebx
+74 19 # 0375
+89 c0 # 0377 mov eax,eax (zero-ext 64-bit)
+49 8d 51 04 # 0379 lea rdx,[r9+4]
+48 29 d0 # 037d sub rax,rdx
+48 63 d0 # 0380 movsxd rdx,eax
+48 39 d0 # 0383 cmp rax,rdx
+0f 85 @Z # 0386 rel32 overflow
+43 89 04 0e # 038c mov dword [r14+r9],eax
+49 83 c1 04 # 0390 add r9,4
+RET # 0394
 
 :W # parse_braced_name
-49 ff c0 # 038d skip '{'
-4d 39 e8 # 0390 cmp r8,r13
-0f 83 @Z # 0393
-4c 89 c6 # 0399 mov rsi,r8
-43 0f b6 04 04 # 039c movzx eax,byte [r12+r8]
-3c 5f # 03a1 cmp al,'_'
-74 12 # 03a3
-0c 20 # 03a5 or al,0x20
-3c 61 # 03a7 cmp al,'a'
-0f 82 @Z # 03a9
-3c 7a # 03af cmp al,'z'
-0f 87 @Z # 03b1
-49 ff c0 # 03b7 inc r8
-4d 39 e8 # 03ba cmp r8,r13
-0f 83 @Z # 03bd unclosed '{'
-43 0f b6 04 04 # 03c3 movzx eax,byte [r12+r8]
-3c 7d # 03c8 cmp al,'}'
-74 12 # 03ca
-e8 @J # 03cc classify_char
-85 d2 # 03d1 test edx,edx
-0f 84 @Z # 03d3 invalid char in symbol
-49 ff c0 # 03d9 inc r8
-eb dc # 03dc
-4c 89 c1 # 03de mov rcx,r8
-48 29 f1 # 03e1 sub rcx,rsi
-48 83 f9 38 # 03e4 cmp rcx,56
-0f 87 @Z # 03e8 name > 56 bytes
-49 ff c0 # 03ee skip '}'
-4c 01 e6 # 03f1 add rsi,r12
-RET # 03f4
+49 ff c0 # 0395 skip '{'
+4d 39 e8 # 0398 cmp r8,r13
+0f 83 @Z # 039b
+4c 89 c6 # 03a1 mov rsi,r8
+43 0f b6 04 04 # 03a4 movzx eax,byte [r12+r8]
+3c 5f # 03a9 cmp al,'_'
+74 12 # 03ab
+0c 20 # 03ad or al,0x20
+3c 61 # 03af cmp al,'a'
+0f 82 @Z # 03b1
+3c 7a # 03b7 cmp al,'z'
+0f 87 @Z # 03b9
+49 ff c0 # 03bf inc r8
+4d 39 e8 # 03c2 cmp r8,r13
+0f 83 @Z # 03c5 unclosed '{'
+43 0f b6 04 04 # 03cb movzx eax,byte [r12+r8]
+3c 7d # 03d0 cmp al,'}'
+74 12 # 03d2
+e8 @J # 03d4 classify_char
+85 d2 # 03d9 test edx,edx
+0f 84 @Z # 03db invalid char in symbol
+49 ff c0 # 03e1 inc r8
+eb dc # 03e4
+4c 89 c1 # 03e6 mov rcx,r8
+48 29 f1 # 03e9 sub rcx,rsi
+48 83 f9 38 # 03ec cmp rcx,56
+0f 87 @Z # 03f0 name > 56 bytes
+49 ff c0 # 03f6 skip '}'
+4c 01 e6 # 03f9 add rsi,r12
+RET # 03fc
 
 :F # hex_word
-48 85 c9 # 03f5 test rcx,rcx
-0f 84 @C # 03f8
-0f b6 06 # 03fe movzx eax,byte [rsi]
-48 ff c6 # 0401 inc rsi
-48 ff c9 # 0404 dec rcx
-3c 39 # 0407 cmp al,'9'
-76 06 # 0409
-0c 20 # 040b or al,0x20
-2c 57 # 040d sub al,0x57
-eb 02 # 040f
-2c 30 # 0411 sub al,'0'
-41 83 fa ff # 0413 cmp r10d,-1
-75 0a # 0417
-44 0f b6 d0 # 0419 movzx r10d,al
-41 c1 e2 04 # 041d shl r10d,4
-eb d2 # 0421
-44 08 d0 # 0423 or al,r10b
-43 88 04 0e # 0426 mov byte [r14+r9],al
-49 ff c1 # 042a inc r9
-41 ba ff ff ff ff # 042d mov r10d,-1
-eb c0 # 0433
+48 85 c9 # 03fd test rcx,rcx
+0f 84 @C # 0400
+0f b6 06 # 0406 movzx eax,byte [rsi]
+48 ff c6 # 0409 inc rsi
+48 ff c9 # 040c dec rcx
+3c 39 # 040f cmp al,'9'
+76 06 # 0411
+0c 20 # 0413 or al,0x20
+2c 57 # 0415 sub al,0x57
+eb 02 # 0417
+2c 30 # 0419 sub al,'0'
+41 83 fa ff # 041b cmp r10d,-1
+75 0a # 041f
+44 0f b6 d0 # 0421 movzx r10d,al
+41 c1 e2 04 # 0425 shl r10d,4
+eb d2 # 0429
+44 08 d0 # 042b or al,r10b
+43 88 04 0e # 042e mov byte [r14+r9],al
+49 ff c1 # 0432 inc r9
+41 ba ff ff ff ff # 0435 mov r10d,-1
+eb c0 # 043b
 
 :G # mnemonic_word
-41 83 fa ff # 0435 cmp r10d,-1
-0f 85 @Z # 0439
-48 8d 3d @O # 043f lit_table
-MOV EDX, 3 # 0446
-e8 @N # 044b nop
-85 c0 # 0450 test eax,eax
-74 0d # 0452
-43 c6 04 0e 90 # 0454 NOP
-49 ff c1 # 0459 inc r9
-e9 @C # 045c
-48 8d 3d @O # 0461
-48 83 c7 03 # 0468 ret
-MOV EDX, 3 # 046c
-e8 @N # 0471
-85 c0 # 0476 test eax,eax
-74 0d # 0478
-43 c6 04 0e c3 # 047a RET
-49 ff c1 # 047f inc r9
-e9 @C # 0482
-48 8d 3d @O # 0487
-48 83 c7 06 # 048e syscall
-MOV EDX, 7 # 0492
-e8 @N # 0497
-85 c0 # 049c test eax,eax
-74 14 # 049e
-43 c6 04 0e 0f # 04a0 0f
-43 c6 44 0e 01 05 # 04a5 05
-49 83 c1 02 # 04ab add r9,2
-e9 @C # 04af
-48 8d 3d @O # 04b4
-48 83 c7 0d # 04bb xor
-MOV EDX, 3 # 04bf
-e8 @N # 04c4
-85 c0 # 04c9 test eax,eax
-0f 85 @H # 04cb
-48 8d 3d @O # 04d1
-48 83 c7 10 # 04d8 mov
-MOV EDX, 3 # 04dc
-e8 @N # 04e1
-85 c0 # 04e6 test eax,eax
-0f 85 @S # 04e8
-e9 @Z # 04ee
+41 83 fa ff # 043d cmp r10d,-1
+0f 85 @Z # 0441
+48 8d 3d @O # 0447 lit_table
+MOV EDX, 3 # 044e
+e8 @N # 0453 nop
+85 c0 # 0458 test eax,eax
+74 0d # 045a
+43 c6 04 0e 90 # 045c NOP
+49 ff c1 # 0461 inc r9
+e9 @C # 0464
+48 8d 3d @O # 0469
+48 83 c7 03 # 0470 ret
+MOV EDX, 3 # 0474
+e8 @N # 0479
+85 c0 # 047e test eax,eax
+74 0d # 0480
+43 c6 04 0e c3 # 0482 RET
+49 ff c1 # 0487 inc r9
+e9 @C # 048a
+48 8d 3d @O # 048f
+48 83 c7 06 # 0496 syscall
+MOV EDX, 7 # 049a
+e8 @N # 049f
+85 c0 # 04a4 test eax,eax
+74 14 # 04a6
+43 c6 04 0e 0f # 04a8 0f
+43 c6 44 0e 01 05 # 04ad 05
+49 83 c1 02 # 04b3 add r9,2
+e9 @C # 04b7
+48 8d 3d @O # 04bc
+48 83 c7 0d # 04c3 xor
+MOV EDX, 3 # 04c7
+e8 @N # 04cc
+85 c0 # 04d1 test eax,eax
+0f 85 @H # 04d3
+48 8d 3d @O # 04d9
+48 83 c7 10 # 04e0 mov
+MOV EDX, 3 # 04e4
+e8 @N # 04e9
+85 c0 # 04ee test eax,eax
+0f 85 @S # 04f0
+e9 @Z # 04f6
 
 :H # parse_legacy_xor
-4c 89 c7 # 04f3 mov rdi,r8
-e8 @L # 04f6 skip_hws
-49 39 f8 # 04fb cmp r8,rdi
-0f 84 @Z # 04fe
-e8 @M # 0504 parse_reg_any
-85 d2 # 0509 require r32
-0f 85 @Z # 050b
-50 # 0511 push rax
-e8 @L # 0512
-4d 39 e8 # 0517 cmp r8,r13
-0f 83 @Z # 051a
-43 80 3c 04 2c # 0520 cmp [r12+r8],','
-0f 85 @Z # 0525
-49 ff c0 # 052b inc r8
-e8 @L # 052e
-e8 @M # 0533
-85 d2 # 0538 require r32
-0f 85 @Z # 053a
-5a # 0540 pop rdx
-c1 e0 03 # 0541 shl eax,3
-09 d0 # 0544 or eax,edx
-0c c0 # 0546 or al,0xc0
-43 c6 04 0e 31 # 0548 0x31
-43 88 44 0e 01 # 054d modrm
-49 83 c1 02 # 0552 add r9,2
-e9 @C # 0556
+4c 89 c7 # 04fb mov rdi,r8
+e8 @L # 04fe skip_hws
+49 39 f8 # 0503 cmp r8,rdi
+0f 84 @Z # 0506
+e8 @M # 050c parse_reg_any
+85 d2 # 0511 require r32
+0f 85 @Z # 0513
+50 # 0519 push rax
+e8 @L # 051a
+4d 39 e8 # 051f cmp r8,r13
+0f 83 @Z # 0522
+43 80 3c 04 2c # 0528 cmp [r12+r8],','
+0f 85 @Z # 052d
+49 ff c0 # 0533 inc r8
+e8 @L # 0536
+e8 @M # 053b
+85 d2 # 0540 require r32
+0f 85 @Z # 0542
+5a # 0548 pop rdx
+c1 e0 03 # 0549 shl eax,3
+09 d0 # 054c or eax,edx
+0c c0 # 054e or al,0xc0
+43 c6 04 0e 31 # 0550 0x31
+43 88 44 0e 01 # 0555 modrm
+49 83 c1 02 # 055a add r9,2
+e9 @C # 055e
 
 :S # parse_legacy_mov
-4c 89 c7 # 055b mov rdi,r8
-e8 @L # 055e
-49 39 f8 # 0563 cmp r8,rdi
-0f 84 @Z # 0566
-e8 @M # 056c
-85 d2 # 0571 require r32
-0f 85 @Z # 0573
-50 # 0579 push rax
-e8 @L # 057a
-4d 39 e8 # 057f cmp r8,r13
-0f 83 @Z # 0582
-43 80 3c 04 2c # 0588 cmp [r12+r8],','
-0f 85 @Z # 058d
-49 ff c0 # 0593 inc r8
-e8 @L # 0596
-e8 @T # 059b parse_u32
-5a # 05a0 pop rdx
-80 c2 b8 # 05a1 add dl,0xb8
-43 88 14 0e # 05a4 opcode
-43 89 44 0e 01 # 05a8 imm32
-49 83 c1 05 # 05ad add r9,5
-e9 @C # 05b1
+4c 89 c7 # 0563 mov rdi,r8
+e8 @L # 0566
+49 39 f8 # 056b cmp r8,rdi
+0f 84 @Z # 056e
+e8 @M # 0574
+85 d2 # 0579 require r32
+0f 85 @Z # 057b
+50 # 0581 push rax
+e8 @L # 0582
+4d 39 e8 # 0587 cmp r8,r13
+0f 83 @Z # 058a
+43 80 3c 04 2c # 0590 cmp [r12+r8],','
+0f 85 @Z # 0595
+49 ff c0 # 059b inc r8
+e8 @L # 059e
+e8 @T # 05a3 parse_u32
+5a # 05a8 pop rdx
+80 c2 b8 # 05a9 add dl,0xb8
+43 88 14 0e # 05ac opcode
+43 89 44 0e 01 # 05b0 imm32
+49 83 c1 05 # 05b5 add r9,5
+e9 @C # 05b9
+
+:R # bang_dispatch
+41 83 fa ff # 05be cmp r10d,-1
+0f 85 @Z # 05c2
+4d 39 e8 # 05c8 cmp r8,r13
+0f 83 @Z # 05cb
+e8 @K # 05d1 read_word -> rsi,rcx
+48 85 c9 # 05d6 test rcx,rcx
+0f 84 @Z # 05d9
+48 8d 3d @O # 05df
+48 83 c7 43 # 05e6 bang_table (+67)
+31 ed # 05ea xor ebp,ebp
+83 fd 12 # 05ec cmp ebp,18
+0f 83 @Z # 05ef unknown !mnemonic
+0f b6 17 # 05f5 movzx edx,byte [rdi]
+48 83 c7 04 # 05f8 name ptr = entry+4
+e8 @N # 05fc eq_ci
+48 83 ef 04 # 0601 sub rdi,4
+85 c0 # 0605 test eax,eax
+75 08 # 0607
+48 83 c7 08 # 0609 next entry
+ff c5 # 060d inc ebp
+eb db # 060f
+57 # 0611 push rdi (entry ptr)
+4c 89 c7 # 0612 mov rdi,r8
+e8 @L # 0615 skip_hws
+49 39 f8 # 061a cmp r8,rdi
+0f 84 @Z # 061d require >= 1 hws
+5f # 0623 pop rdi (entry ptr)
+0f b6 6f 01 # 0624 movzx ebp,byte [rdi+1] ; kind
+0f b7 47 02 # 0628 movzx eax,word [rdi+2] ; al=p1, ah=p2
+50 # 062c push rax ; save p1/p2 on stack
+83 fd 01 # 062d cmp ebp,1
+75 25 # 0630
+e8 @U # 0632 parse_label_ref -> eax=target
+5a # 0637 pop rdx ; dl=p1, dh=p2
+43 88 14 0e # 0638 emit p1
+49 ff c1 # 063c inc r9
+c1 ea 08 # 063f shr edx,8 ; dl=p2 (no REX high-byte conflict)
+84 d2 # 0642 test dl,dl
+74 07 # 0644
+43 88 14 0e # 0646 emit p2
+49 ff c1 # 064a inc r9
+e8 @V # 064d emit_rel32(eax)
+e9 @C # 0652
+83 fd 04 # 0657 cmp ebp,4
+0f 87 d5 00 00 00 # 065a kind 5,6,7
+55 # 0660 push rbp ; save kind
+e8 @M # 0661 parse_reg_any -> eax=dst, edx=size
+48 c1 e2 04 # 0666 shl rdx,4 ; size<<4
+09 d0 # 066a or eax,edx ; (size<<4)|dst
+50 # 066c push rax ; save dst+size
+e8 @L # 066d skip_hws
+4d 39 e8 # 0672 cmp r8,r13
+0f 83 @Z # 0675
+43 80 3c 04 2c # 067b cmp [r12+r8],','
+0f 85 @Z # 0680
+49 ff c0 # 0686 inc r8
+e8 @L # 0689 skip_hws
+4d 39 e8 # 068e cmp r8,r13
+0f 83 @Z # 0691
+43 0f b6 04 04 # 0697 movzx eax,byte [r12+r8]
+3c 30 # 069c cmp al,'0'
+72 4b # 069e
+3c 39 # 06a0 cmp al,'9'
+77 47 # 06a2
+48 8b 6c 24 08 # 06a4 mov rbp,[rsp+8] ; kind
+83 fd 03 # 06a9 cmp ebp,3
+0f 85 @Z # 06ac imm not allowed
+59 # 06b2 pop rcx ; dst_info
+f7 c1 10 00 00 00 # 06b3 test ecx,0x10 ; reject r64
+0f 85 @Z # 06b9
+51 # 06bf push rcx ; keep dst on stack
+e8 @T # 06c0 parse_u32 -> eax=imm32
+59 # 06c5 pop rcx ; cl=dst
+5d # 06c6 pop rbp ; drop kind
+5a # 06c7 pop rdx ; dl=p1(rr_op), dh=p2(ext)
+c1 ea 08 # 06c8 shr edx,8 ; dl=ext
+c0 e2 03 # 06cb shl dl,3 ; ext<<3
+08 d1 # 06ce or cl,dl
+80 c9 c0 # 06d0 or cl,0xc0
+43 c6 04 0e 81 # 06d3 0x81
+43 88 4c 0e 01 # 06d8 modrm
+43 89 44 0e 02 # 06dd imm32 LE
+49 83 c1 06 # 06e2 add r9,6
+e9 @C # 06e6
+e8 @M # 06eb parse_reg_any -> eax=src, edx=src_size
+59 # 06f0 pop rcx ; ecx=(dst_size<<4)|dst
+5d # 06f1 pop rbp ; kind
+89 ce # 06f2 mov esi,ecx
+c1 ee 04 # 06f4 shr esi,4 ; dst_size
+83 e1 07 # 06f7 and ecx,7 ; dst_id
+39 f2 # 06fa cmp edx,esi ; sizes must match
+0f 85 @Z # 06fc mixed r32/r64
+83 fd 04 # 0702 cmp ebp,4
+74 08 # 0705
+85 d2 # 0707 test edx,edx
+0f 85 @Z # 0709 r64 only allowed for !MOV
+c1 e0 03 # 070f shl eax,3 ; src<<3
+09 c8 # 0712 or eax,ecx ; (src<<3)|dst
+0c c0 # 0714 or al,0xc0
+59 # 0716 pop rcx ; cl=p1(opcode)
+85 d2 # 0717 test edx,edx ; r64?
+74 08 # 0719
+43 c6 04 0e 48 # 071b REX.W
+49 ff c1 # 0720 inc r9
+43 88 0c 0e # 0723 opcode
+43 88 44 0e 01 # 0727 modrm
+49 83 c1 02 # 072c add r9,2
+e9 @C # 0730
+e8 @M # 0735 parse_reg_any -> eax=reg, edx=size
+83 fa 01 # 073a require r64
+0f 85 @Z # 073d
+83 fd 05 # 0743 cmp ebp,5
+74 0f # 0746
+5a # 0748 pop rdx ; dl=0x50 or 0x58
+00 d0 # 0749 add al,dl
+43 88 04 0e # 074b emit opcode
+49 ff c1 # 074f inc r9
+e9 @C # 0752
+5a # 0757 pop rdx ; drop p1/p2
+50 # 0758 push rax ; save dst r64 id
+e8 @L # 0759 skip_hws
+4d 39 e8 # 075e cmp r8,r13
+0f 83 @Z # 0761
+43 80 3c 04 2c # 0767 cmp [r12+r8],','
+0f 85 @Z # 076c
+49 ff c0 # 0772 inc r8
+e8 @L # 0775 skip_hws
+e8 @U # 077a parse_label_ref -> eax=target
+5a # 077f pop rdx ; dst r64 id
+c1 e2 03 # 0780 shl edx,3
+80 ca 05 # 0783 or dl,5 ; mod=00 rm=101 [rip+disp32]
+43 c6 04 0e 48 # 0786 REX.W
+43 c6 44 0e 01 8d # 078b LEA
+43 88 54 0e 02 # 0791 modrm
+49 83 c1 03 # 0796 add r9,3
+e8 @V # 079a emit_rel32(eax)
+e9 @C # 079f
 
 :T # parse_u32
-4d 39 e8 # 05b6 cmp r8,r13
-0f 83 @Z # 05b9
-e8 @K # 05bf
-48 85 c9 # 05c4 test rcx,rcx
-0f 84 @Z # 05c7
-XOR EAX, EAX # 05cd
-41 bb ff ff ff ff # 05cf mov r11d,0xffffffff
-48 83 f9 02 # 05d5 cmp rcx,2
-72 6f # 05d9
-80 3e 30 # 05db cmp [rsi],'0'
-75 6a # 05de
-0f b6 56 01 # 05e0 movzx edx,[rsi+1]
-80 fa 78 # 05e4 cmp dl,'x'
-74 05 # 05e7
-80 fa 58 # 05e9 cmp dl,'X'
-75 5c # 05ec
-48 83 c6 02 # 05ee add rsi,2
-48 83 e9 02 # 05f2 sub rcx,2
-48 85 c9 # 05f6 test rcx,rcx
-0f 84 @Z # 05f9
-48 85 c9 # 05ff test rcx,rcx
-74 7b # 0602
-0f b6 16 # 0604 movzx edx,[rsi]
-48 ff c6 # 0607 inc rsi
-48 ff c9 # 060a dec rcx
-80 fa 30 # 060d cmp dl,'0'
-0f 82 @Z # 0610
-80 fa 39 # 0616 cmp dl,'9'
-76 1a # 0619
-80 ca 20 # 061b or dl,0x20
-80 fa 61 # 061e cmp dl,'a'
-0f 82 @Z # 0621
-80 fa 66 # 0627 cmp dl,'f'
-0f 87 @Z # 062a
-80 ea 57 # 0630 sub dl,0x57
-eb 03 # 0633
-80 ea 30 # 0635 sub dl,'0'
-48 c1 e0 04 # 0638 shl rax,4
-48 09 d0 # 063c or rax,rdx
-4c 39 d8 # 063f cmp rax,r11
-0f 87 @Z # 0642
-eb b5 # 0648
-48 85 c9 # 064a test rcx,rcx
-74 30 # 064d
-0f b6 16 # 064f movzx edx,[rsi]
-48 ff c6 # 0652 inc rsi
-48 ff c9 # 0655 dec rcx
-80 fa 30 # 0658 cmp dl,'0'
-0f 82 @Z # 065b
-80 fa 39 # 0661 cmp dl,'9'
-0f 87 @Z # 0664
-80 ea 30 # 066a sub dl,'0'
-48 6b c0 0a # 066d imul rax,rax,10
-48 01 d0 # 0671 add rax,rdx
-4c 39 d8 # 0674 cmp rax,r11
-0f 87 @Z # 0677
-eb cb # 067d
-RET # 067f
+4d 39 e8 # 07a4 cmp r8,r13
+0f 83 @Z # 07a7
+e8 @K # 07ad
+48 85 c9 # 07b2 test rcx,rcx
+0f 84 @Z # 07b5
+XOR EAX, EAX # 07bb
+41 bb ff ff ff ff # 07bd mov r11d,0xffffffff
+48 83 f9 02 # 07c3 cmp rcx,2
+72 6f # 07c7
+80 3e 30 # 07c9 cmp [rsi],'0'
+75 6a # 07cc
+0f b6 56 01 # 07ce movzx edx,[rsi+1]
+80 fa 78 # 07d2 cmp dl,'x'
+74 05 # 07d5
+80 fa 58 # 07d7 cmp dl,'X'
+75 5c # 07da
+48 83 c6 02 # 07dc add rsi,2
+48 83 e9 02 # 07e0 sub rcx,2
+48 85 c9 # 07e4 test rcx,rcx
+0f 84 @Z # 07e7
+48 85 c9 # 07ed test rcx,rcx
+74 7b # 07f0
+0f b6 16 # 07f2 movzx edx,[rsi]
+48 ff c6 # 07f5 inc rsi
+48 ff c9 # 07f8 dec rcx
+80 fa 30 # 07fb cmp dl,'0'
+0f 82 @Z # 07fe
+80 fa 39 # 0804 cmp dl,'9'
+76 1a # 0807
+80 ca 20 # 0809 or dl,0x20
+80 fa 61 # 080c cmp dl,'a'
+0f 82 @Z # 080f
+80 fa 66 # 0815 cmp dl,'f'
+0f 87 @Z # 0818
+80 ea 57 # 081e sub dl,0x57
+eb 03 # 0821
+80 ea 30 # 0823 sub dl,'0'
+48 c1 e0 04 # 0826 shl rax,4
+48 09 d0 # 082a or rax,rdx
+4c 39 d8 # 082d cmp rax,r11
+0f 87 @Z # 0830
+eb b5 # 0836
+48 85 c9 # 0838 test rcx,rcx
+74 30 # 083b
+0f b6 16 # 083d movzx edx,[rsi]
+48 ff c6 # 0840 inc rsi
+48 ff c9 # 0843 dec rcx
+80 fa 30 # 0846 cmp dl,'0'
+0f 82 @Z # 0849
+80 fa 39 # 084f cmp dl,'9'
+0f 87 @Z # 0852
+80 ea 30 # 0858 sub dl,'0'
+48 6b c0 0a # 085b imul rax,rax,10
+48 01 d0 # 085f add rax,rdx
+4c 39 d8 # 0862 cmp rax,r11
+0f 87 @Z # 0865
+eb cb # 086b
+RET # 086d
 
 :J # classify_char
-3c 30 # 0680 0
-72 20 # 0682
-3c 39 # 0684 9
-76 1f # 0686
-3c 41 # 0688 A
-72 18 # 068a
-3c 46 # 068c F
-76 17 # 068e
-3c 5a # 0690 Z
-76 19 # 0692
-3c 5f # 0694 _
-74 15 # 0696
-3c 61 # 0698 a
-72 08 # 069a
-3c 66 # 069c f
-76 07 # 069e
-3c 7a # 06a0 z
-76 09 # 06a2
-31 d2 # 06a4 xor edx,edx
-RET # 06a6
-MOV EDX, 1 # 06a7
-RET # 06ac
-MOV EDX, 2 # 06ad
-RET # 06b2
+3c 30 # 086e 0
+72 20 # 0870
+3c 39 # 0872 9
+76 1f # 0874
+3c 41 # 0876 A
+72 18 # 0878
+3c 46 # 087a F
+76 17 # 087c
+3c 5a # 087e Z
+76 19 # 0880
+3c 5f # 0882 _
+74 15 # 0884
+3c 61 # 0886 a
+72 08 # 0888
+3c 66 # 088a f
+76 07 # 088c
+3c 7a # 088e z
+76 09 # 0890
+31 d2 # 0892 xor edx,edx
+RET # 0894
+MOV EDX, 1 # 0895
+RET # 089a
+MOV EDX, 2 # 089b
+RET # 08a0
 
 :K # read_word
-4c 89 c6 # 06b3 mov rsi,r8
-45 31 db # 06b6 xor r11d,r11d
-4d 39 e8 # 06b9 cmp r8,r13
-73 1e # 06bc
-43 0f b6 04 04 # 06be movzx eax,[r12+r8]
-e8 @J # 06c3
-85 d2 # 06c8 test edx,edx
-74 10 # 06ca
-83 fa 02 # 06cc cmp edx,2
-75 06 # 06cf
-41 bb 01 00 00 00 # 06d1 r11d=1
-49 ff c0 # 06d7 inc r8
-eb dd # 06da
-4c 89 c1 # 06dc mov rcx,r8
-48 29 f1 # 06df sub rcx,rsi
-4c 01 e6 # 06e2 add rsi,r12
-RET # 06e5
+4c 89 c6 # 08a1 mov rsi,r8
+45 31 db # 08a4 xor r11d,r11d
+4d 39 e8 # 08a7 cmp r8,r13
+73 1e # 08aa
+43 0f b6 04 04 # 08ac movzx eax,[r12+r8]
+e8 @J # 08b1
+85 d2 # 08b6 test edx,edx
+74 10 # 08b8
+83 fa 02 # 08ba cmp edx,2
+75 06 # 08bd
+41 bb 01 00 00 00 # 08bf r11d=1
+49 ff c0 # 08c5 inc r8
+eb dd # 08c8
+4c 89 c1 # 08ca mov rcx,r8
+48 29 f1 # 08cd sub rcx,rsi
+4c 01 e6 # 08d0 add rsi,r12
+RET # 08d3
 
 :L # skip_hws
-4d 39 e8 # 06e6 cmp r8,r13
-73 11 # 06e9
-43 8a 04 04 # 06eb mov al,[r12+r8]
-3c 20 # 06ef ' '
-74 04 # 06f1
-3c 09 # 06f3 tab
-75 05 # 06f5
-49 ff c0 # 06f7 inc r8
-eb ea # 06fa
-RET # 06fc
+4d 39 e8 # 08d4 cmp r8,r13
+73 11 # 08d7
+43 8a 04 04 # 08d9 mov al,[r12+r8]
+3c 20 # 08dd ' '
+74 04 # 08df
+3c 09 # 08e1 tab
+75 05 # 08e3
+49 ff c0 # 08e5 inc r8
+eb ea # 08e8
+RET # 08ea
 
 :M # parse_reg_any
-55 # 06fd push rbp
-4d 39 e8 # 06fe cmp r8,r13
-0f 83 @Z # 0701
-e8 @K # 0707
-48 85 c9 # 070c test rcx,rcx
-0f 84 @Z # 070f
-48 8d 3d @O # 0715
-48 83 c7 13 # 071c r32 table (+19)
-MOV EDX, 3 # 0720
-31 ed # 0725 xor ebp,ebp
-83 fd 10 # 0727 cmp ebp,16
-0f 83 @Z # 072a
-e8 @N # 0730
-85 c0 # 0735 test eax,eax
-75 08 # 0737
-48 83 c7 03 # 0739 add rdi,3
-ff c5 # 073d inc ebp
-eb e6 # 073f
-89 e8 # 0741 mov eax,ebp
-89 ea # 0743 mov edx,ebp
-83 e0 07 # 0745 and eax,7
-c1 ea 03 # 0748 shr edx,3
-5d # 074b pop rbp
-RET # 074c
+55 # 08eb push rbp
+4d 39 e8 # 08ec cmp r8,r13
+0f 83 @Z # 08ef
+e8 @K # 08f5
+48 85 c9 # 08fa test rcx,rcx
+0f 84 @Z # 08fd
+48 8d 3d @O # 0903
+48 83 c7 13 # 090a r32 table (+19)
+MOV EDX, 3 # 090e
+31 ed # 0913 xor ebp,ebp
+83 fd 10 # 0915 cmp ebp,16
+0f 83 @Z # 0918
+e8 @N # 091e
+85 c0 # 0923 test eax,eax
+75 08 # 0925
+48 83 c7 03 # 0927 add rdi,3
+ff c5 # 092b inc ebp
+eb e6 # 092d
+89 e8 # 092f mov eax,ebp
+89 ea # 0931 mov edx,ebp
+83 e0 07 # 0933 and eax,7
+c1 ea 03 # 0936 shr edx,3
+5d # 0939 pop rbp
+RET # 093a
 
 :N # eq_ci
-XOR EAX, EAX # 074d
-48 39 d1 # 074f cmp rcx,rdx
-75 2a # 0752
-45 31 db # 0754 xor r11d,r11d
-49 39 d3 # 0757 cmp r11,rdx
-73 1a # 075a
-42 0f b6 04 1e # 075c movzx eax,[rsi+r11]
-3c 41 # 0761 'A'
-72 06 # 0763
-3c 5a # 0765 'Z'
-77 02 # 0767
-04 20 # 0769 tolower
-42 3a 04 1f # 076b cmp al,[rdi+r11]
-75 0b # 076f
-49 ff c3 # 0771 inc r11
-eb e1 # 0774
-MOV EAX, 1 # 0776
-RET # 077b
-XOR EAX, EAX # 077c
-RET # 077e
+XOR EAX, EAX # 093b
+48 39 d1 # 093d cmp rcx,rdx
+75 2a # 0940
+45 31 db # 0942 xor r11d,r11d
+49 39 d3 # 0945 cmp r11,rdx
+73 1a # 0948
+42 0f b6 04 1e # 094a movzx eax,[rsi+r11]
+3c 41 # 094f 'A'
+72 06 # 0951
+3c 5a # 0953 'Z'
+77 02 # 0955
+04 20 # 0957 tolower
+42 3a 04 1f # 0959 cmp al,[rdi+r11]
+75 0b # 095d
+49 ff c3 # 095f inc r11
+eb e1 # 0962
+MOV EAX, 1 # 0964
+RET # 0969
+XOR EAX, EAX # 096a
+RET # 096c
 
 :P # finish_pass
-41 83 fa ff # 077f cmp r10d,-1
-0f 85 @Z # 0783
-85 db # 0789 test ebx,ebx
-75 07 # 078b
-ff c3 # 078d inc ebx
-e9 @B # 078f
-4d 89 f4 # 0794 mov r12,r14
-4d 89 cd # 0797 mov r13,r9
+41 83 fa ff # 096d cmp r10d,-1
+0f 85 @Z # 0971
+85 db # 0977 test ebx,ebx
+75 07 # 0979
+ff c3 # 097b inc ebx
+e9 @B # 097d
+4d 89 f4 # 0982 mov r12,r14
+4d 89 cd # 0985 mov r13,r9
 :Q # write_more
-4d 85 ed # 079a test r13,r13
-74 30 # 079d
-MOV EAX, 1 # 079f sys_write
-MOV EDI, 1 # 07a4 stdout
-4c 89 e6 # 07a9 mov rsi,r12
-4c 89 ea # 07ac mov rdx,r13
-SYSCALL # 07af
-48 83 f8 fc # 07b1 cmp rax,-4
-0f 84 @Q # 07b5
-48 85 c0 # 07bb test rax,rax
-0f 8e @Y # 07be
-49 01 c4 # 07c4 add r12,rax
-49 29 c5 # 07c7 sub r13,rax
-e9 @Q # 07ca
-XOR EDI, EDI # 07cf
-e9 @X # 07d1
+4d 85 ed # 0988 test r13,r13
+74 30 # 098b
+MOV EAX, 1 # 098d sys_write
+MOV EDI, 1 # 0992 stdout
+4c 89 e6 # 0997 mov rsi,r12
+4c 89 ea # 099a mov rdx,r13
+SYSCALL # 099d
+48 83 f8 fc # 099f cmp rax,-4
+0f 84 @Q # 09a3
+48 85 c0 # 09a9 test rax,rax
+0f 8e @Y # 09ac
+49 01 c4 # 09b2 add r12,rax
+49 29 c5 # 09b5 sub r13,rax
+e9 @Q # 09b8
+XOR EDI, EDI # 09bd
+e9 @X # 09bf
 :Y # io_error
-MOV EDI, 1 # 07d6
-e9 @X # 07db
+MOV EDI, 1 # 09c4
+e9 @X # 09c9
 :Z # input_error
-MOV EDI, 2 # 07e0
+MOV EDI, 2 # 09ce
 :X # exit
-MOV EAX, 60 # 07e5
-SYSCALL # 07ea
+MOV EAX, 60 # 09d3
+SYSCALL # 09d8
 
 :O # tables
-6e 6f 70 # 07ec +0 nop
-72 65 74 # 07ef +3 ret
-73 79 73 63 61 6c 6c # 07f2 +6 syscall
-78 6f 72 # 07f9 +13 xor
-6d 6f 76 # 07fc +16 mov
-65 61 78 65 63 78 65 64 78 65 62 78 # 07ff +19 eax ecx edx ebx
-65 73 70 65 62 70 65 73 69 65 64 69 # 080b +31 esp ebp esi edi
-72 61 78 72 63 78 72 64 78 72 62 78 # 0817 +43 rax rcx rdx rbx
-72 73 70 72 62 70 72 73 69 72 64 69 # 0823 +55 rsp rbp rsi rdi
+6e 6f 70 # 09da +0 nop
+72 65 74 # 09dd +3 ret
+73 79 73 63 61 6c 6c # 09e0 +6 syscall
+78 6f 72 # 09e7 +13 xor
+6d 6f 76 # 09ea +16 mov
+65 61 78 65 63 78 65 64 78 65 62 78 # 09ed +19 eax ecx edx ebx
+65 73 70 65 62 70 65 73 69 65 64 69 # 09f9 +31 esp ebp esi edi
+72 61 78 72 63 78 72 64 78 72 62 78 # 0a05 +43 rax rcx rdx rbx
+72 73 70 72 62 70 72 73 69 72 64 69 # 0a11 +55 rsp rbp rsi rdi
+03 01 e9 00 6a 6d 70 00 # 0a1d !jmp k=1
+04 01 e8 00 63 61 6c 6c # 0a25 !call k=1
+02 01 0f 84 6a 7a 00 00 # 0a2d !jz k=1
+03 01 0f 85 6a 6e 7a 00 # 0a35 !jnz k=1
+02 01 0f 8c 6a 6c 00 00 # 0a3d !jl k=1
+03 01 0f 8e 6a 6c 65 00 # 0a45 !jle k=1
+02 01 0f 8f 6a 67 00 00 # 0a4d !jg k=1
+03 01 0f 8d 6a 67 65 00 # 0a55 !jge k=1
+03 02 21 00 61 6e 64 00 # 0a5d !and k=2
+02 02 09 00 6f 72 00 00 # 0a65 !or k=2
+04 02 85 00 74 65 73 74 # 0a6d !test k=2
+03 03 01 00 61 64 64 00 # 0a75 !add k=3
+03 03 29 05 73 75 62 00 # 0a7d !sub k=3
+03 03 39 07 63 6d 70 00 # 0a85 !cmp k=3
+03 04 89 00 6d 6f 76 00 # 0a8d !mov k=4
+03 05 8d 00 6c 65 61 00 # 0a95 !lea k=5
+04 06 50 00 70 75 73 68 # 0a9d !push k=6
+03 07 58 00 70 6f 70 00 # 0aa5 !pop k=7
