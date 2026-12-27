@@ -1,0 +1,326 @@
+unit dilo_parser;
+access stdin.read;
+access stderr.write;
+
+// DLT1 fields are unsigned 32-bit words. Widen each octet without
+// relying on conversions that dilocc0 does not implement yet.
+routine octet(b of i32) returns i64
+    vary x of i32 = b;
+    vary place of i64 = 1;
+    vary n of i64 = 0;
+    while x > 0 do
+        when x % 2 == 1 then n = n + place; end
+        x = x / 2;
+        place = place * 2;
+    end
+    give n;
+end
+
+routine word(t of text, p of i64) returns i64
+    give octet(text.byte_at(t,p)) + octet(text.byte_at(t,p+1))*256 +
+        octet(text.byte_at(t,p+2))*65536 + octet(text.byte_at(t,p+3))*16777216;
+end
+
+routine count(t of text) returns i64
+    give word(t,8);
+end
+
+routine field(t of text, p of i64, f of i64) returns i64
+    give word(t,16+p*32+f);
+end
+
+// Validate the wire format before any parser routine indexes it.
+// Original spelling is not present in DLT1, so source authenticity
+// and identifier/type checking belong to a later compiler stage.
+routine valid(t of text) returns bool
+    when text.len(t) < 16 then give false; end
+    when text.slice(t,0,4) != "DLT1" then give false; end
+    when word(t,4) != 1 then give false; end
+    bind n of i64 = count(t);
+    bind pool of i64 = word(t,12);
+    when n < 1 then give false; end
+    when n > 16384 then give false; end
+    when pool > 65536 then give false; end
+    when text.len(t) != 16+n*32+pool then give false; end
+    vary p of i64 = 0;
+    vary prev_end of i64 = 0;
+    vary prev_line of i64 = 1;
+    vary prev_col of i64 = 1;
+    vary used of i64 = 0;
+    while p < n do
+        bind k of i64 = field(t,p,0);
+        bind line of i64 = field(t,p,4);
+        bind col of i64 = field(t,p,8);
+        bind off of i64 = field(t,p,12);
+        bind len of i64 = field(t,p,16);
+        bind aux of i64 = field(t,p,20);
+        bind lo of i64 = field(t,p,24);
+        bind hi of i64 = field(t,p,28);
+        when k > 21 then give false; end
+        when off < prev_end then give false; end
+        when off+len > 65536 then give false; end
+        when line < prev_line then give false; end
+        when line > off+1 then give false; end
+        when col < 1 then give false; end
+        when col > off+1 then give false; end
+        when line == prev_line then
+            when col < prev_col then give false; end
+        end
+        when k == 0 then
+            when p != n-1 then give false; end
+            when len != 0 then give false; end
+        otherwise
+            when p == n-1 then give false; end
+            when len == 0 then give false; end
+        end
+        when k == 1 then
+            when len > 48 then give false; end
+        end
+        when k == 2 then
+            when aux > 17 then give false; end
+        otherwise
+            when aux != 0 then give false; end
+        end
+        when k == 3 then
+            when hi > 2147483648 then give false; end
+            when hi == 2147483648 then
+                when lo != 0 then give false; end
+            end
+        otherwise
+            when k == 4 then
+                when len < 2 then give false; end
+                when hi > len-2 then give false; end
+                when lo != used then give false; end
+                used = used + hi;
+                when used > pool then give false; end
+            otherwise
+                when lo != 0 then give false; end
+                when hi != 0 then give false; end
+            end
+        end
+        prev_end = off+len;
+        prev_line = line;
+        prev_col = col+len;
+        p = p+1;
+    end
+    give used == pool;
+end
+
+// Punctuation retains the DLT1 kind; keywords occupy tags 32..49.
+routine tag(t of text,p of i64) returns i64
+    when p < 0 then give -1; end
+    when p >= count(t) then give -1; end
+    bind k of i64 = field(t,p,0);
+    when k == 2 then give 32+field(t,p,20); end
+    give k;
+end
+
+routine decimal(n of i64) returns void
+    when n >= 10 then decimal(n/10); end
+    bind digits of text = "0123456789";
+    bind digit of i64 = n%10;
+    stderr.write(text.slice(digits,digit,digit+1));
+end
+
+routine fail(t of text,p of i64,msg of text) returns i64
+    when p < 0 then give -1; end
+    vary at of i64 = p;
+    when at >= count(t) then at = count(t)-1; end
+    decimal(field(t,at,4));
+    stderr.write(":");
+    decimal(field(t,at,8));
+    stderr.write(": error: ");
+    stderr.write(msg);
+    stderr.write("\n");
+    give -1;
+end
+
+routine need(t of text,p of i64,want of i64,msg of text) returns i64
+    when tag(t,p) == want then give p+1; end
+    give fail(t,p,msg);
+end
+
+routine path(t of text,p of i64) returns i64
+    vary q of i64 = need(t,p,1,"expected identifier");
+    while tag(t,q) == 6 do
+        q = need(t,q+1,1,"expected identifier after '.'");
+    end
+    give q;
+end
+
+routine type_name(t of text,p of i64,depth of i64) returns i64
+    when depth > 48 then give fail(t,p,"type nesting too deep"); end
+    vary q of i64 = path(t,p);
+    when tag(t,q) == 13 then
+        q = type_name(t,q+1,depth+1);
+        while tag(t,q) == 7 do q = type_name(t,q+1,depth+1); end
+        q = need(t,q,15,"expected '>'");
+    end
+    give q;
+end
+
+routine arguments(t of text,p of i64,depth of i64) returns i64
+    vary q of i64 = need(t,p,8,"expected '('");
+    when q < 0 then give -1; end
+    when tag(t,q) != 9 then
+        q = expression(t,q,1,depth+1);
+        while tag(t,q) == 7 do q = expression(t,q+1,1,depth+1); end
+    end
+    give need(t,q,9,"expected ')'");
+end
+
+routine primary(t of text,p of i64,depth of i64) returns i64
+    when p < 0 then give -1; end
+    when depth > 48 then give fail(t,p,"expression nesting too deep"); end
+    bind k of i64 = tag(t,p);
+    when k == 18 then give primary(t,p+1,depth+1); end
+    when k == 47 then give primary(t,p+1,depth+1); end
+    when k == 3 then give p+1; end
+    when k == 4 then give p+1; end
+    when k == 48 then give p+1; end
+    when k == 49 then give p+1; end
+    when k == 8 then
+        give need(t,expression(t,p+1,1,depth+1),9,"expected ')'");
+    end
+    when k == 1 then
+        bind q of i64 = path(t,p);
+        when tag(t,q) == 8 then give arguments(t,q,depth+1); end
+        give q;
+    end
+    give fail(t,p,"expected expression");
+end
+
+routine rank(k of i64) returns i64
+    when k >= 11 then
+        when k <= 12 then give 1; end
+        when k <= 16 then give 2; end
+        when k <= 18 then give 3; end
+        when k <= 21 then give 4; end
+    end
+    give 0;
+end
+
+// Precedence climbing. All binary operators in the grammar associate left.
+routine expression(t of text,p of i64,min_rank of i64,depth of i64) returns i64
+    vary q of i64 = primary(t,p,depth);
+    vary r of i64 = rank(tag(t,q));
+    while r >= min_rank do
+        q = expression(t,q+1,r+1,depth+1);
+        r = rank(tag(t,q));
+    end
+    give q;
+end
+
+routine statement(t of text,p of i64,depth of i64) returns i64
+    bind k of i64 = tag(t,p);
+    vary q of i64 = p+1;
+    // bind/vary
+    when k >= 38 then
+        when k <= 39 then
+            q = need(t,q,1,"expected binding name");
+            q = need(t,q,36,"expected 'of'");
+            q = type_name(t,q,0);
+            q = need(t,q,10,"expected '='");
+            q = expression(t,q,1,0);
+            give need(t,q,5,"expected ';'");
+        end
+    end
+    // give
+    when k == 40 then
+        when tag(t,q) != 5 then q = expression(t,q,1,0); end
+        give need(t,q,5,"expected ';'");
+    end
+    // when / otherwise
+    when k == 41 then
+        q = expression(t,q,1,0);
+        q = need(t,q,42,"expected 'then'");
+        q = body(t,q,depth+1);
+        when tag(t,q) == 43 then q = body(t,q+1,depth+1); end
+        give need(t,q,46,"expected 'end'");
+    end
+    // while
+    when k == 44 then
+        q = expression(t,q,1,0);
+        q = need(t,q,45,"expected 'do'");
+        q = body(t,q,depth+1);
+        give need(t,q,46,"expected 'end'");
+    end
+    when k == 1 then
+        when tag(t,q) == 10 then
+            q = expression(t,q+1,1,0);
+        otherwise
+            q = arguments(t,path(t,p),0);
+        end
+        give need(t,q,5,"expected ';'");
+    end
+    give fail(t,p,"expected statement");
+end
+
+routine body(t of text,p of i64,depth of i64) returns i64
+    when p < 0 then give -1; end
+    when depth > 48 then give fail(t,p,"block nesting too deep"); end
+    vary q of i64 = p;
+    while q >= 0 do
+        bind k of i64 = tag(t,q);
+        when k == 46 then give q; end
+        when k == 43 then give q; end
+        q = statement(t,q,depth);
+    end
+    give -1;
+end
+
+routine declaration(t of text,p of i64) returns i64
+    vary q of i64 = need(t,p+1,1,"expected routine or entry name");
+    when tag(t,p) == 34 then
+        q = need(t,q,8,"expected '('");
+        when q < 0 then give -1; end
+        when tag(t,q) != 9 then
+            vary more of bool = true;
+            while more do
+                q = need(t,q,1,"expected parameter name");
+                q = need(t,q,36,"expected 'of'");
+                q = type_name(t,q,0);
+                more = tag(t,q) == 7;
+                when more then q = q+1; end
+            end
+        end
+        q = need(t,q,9,"expected ')'");
+    end
+    q = need(t,q,37,"expected 'returns'");
+    q = type_name(t,q,0);
+    give need(t,body(t,q,0),46,"expected 'end'");
+end
+
+routine program(t of text) returns i64
+    vary q of i64 = need(t,0,32,"expected 'unit'");
+    q = need(t,path(t,q),5,"expected ';'");
+    while tag(t,q) == 33 do
+        q = path(t,q+1);
+        when tag(t,q) == 8 then
+            q = need(t,q+1,4,"expected access string");
+            q = need(t,q,9,"expected ')'");
+        end
+        q = need(t,q,5,"expected ';'");
+    end
+    when q < 0 then give -1; end
+    when tag(t,q) == 35 then
+        q = declaration(t,q);
+    otherwise
+        when tag(t,q) != 34 then give fail(t,q,"expected routine or entry"); end
+        while tag(t,q) == 34 do q = declaration(t,q); end
+        when tag(t,q) == 35 then q = declaration(t,q); end
+    end
+    when q < 0 then give -1; end
+    when tag(t,q) != 0 then give fail(t,q,"expected end of input"); end
+    give q;
+end
+
+entry main returns i32
+    bind tokens of text = stdin.read_all(589840);
+    when not valid(tokens) then
+        stderr.write("error: invalid DLT1 stream\n");
+        give 2;
+    end
+    when program(tokens) < 0 then give 2; end
+    give 0;
+end

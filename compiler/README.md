@@ -1,4 +1,4 @@
-# compiler/lexer.dilo
+# Compiler frontend
 
 `compiler/lexer.dilo` is the first Diloscript compiler component written
 in Diloscript itself. It is compiled by `dilocc0` through the existing
@@ -6,9 +6,9 @@ native bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` -> `hex2` ->
 `hex3` -> `hex4` -> `dilocc0` -> `lexer`) with no external compiler,
 assembler, linker, or interpreter dependencies.
 
-This is only the lexical frontend; the parser, semantic checker, and
-native code generator are not yet written in Diloscript, so the compiler
-is not self-hosted.
+The lexer and syntax parser are written in Diloscript. The semantic
+checker and native code generator are still to come; this is not yet
+a self-hosted compiler.
 
 ## Token stream format (`DLT1`)
 
@@ -62,8 +62,8 @@ validation.
 ## Reuse
 
 `lex_source(src, toks, strpool) returns bool` does not write to stdout.
-The future parser can call it directly and inspect the filled `toks` and
-`strpool` buffers before discarding or freezing them.
+A later integrated frontend can call it directly and inspect the filled
+`toks` and `strpool` buffers. The current parser reads DLT1 from stdin.
 
 ## Build and test
 
@@ -98,3 +98,42 @@ Expected binary: `25,023` bytes, SHA-256
   non-EOF tokens when compiling Diloscript programs; a larger
   Diloscript-written parser/codegen will either split carefully or
   extend `dilocc0` limits.
+
+## Syntax parser
+
+`parser.dilo` validates the DLT1 container before reading its records,
+then checks the source against `grammar/diloscript.ebnf`. It handles
+unit and access paths, routine signatures, optional entry declarations,
+nested types, bindings, assignments, calls, branches, loops, returns,
+and expressions with the grammar's operator precedence. It needs no
+external compiler or parser generator.
+
+Build the lexer and dilocc0 as above, then:
+
+```sh
+"$tmp/dilocc0" < compiler/parser.dilo > "$tmp/parser"
+chmod +x "$tmp/parser"
+"$tmp/lexer" < examples/hello.dilo > "$tmp/hello.dlt" &&
+    "$tmp/parser" < "$tmp/hello.dlt"
+sh compiler/test-parser.sh
+```
+
+Successful parsing exits 0 with no output. A syntax error exits 2 and
+reports the token's line and byte column on stderr; malformed DLT1 input
+exits 2 with an invalid-stream diagnostic. Inputs over 589,840 bytes
+exit 6 through the stage0 input limit. Expression, type, and block
+nesting have separate bounded recursion checks (48 depth increments).
+The parser accepts up to 16,384 token records including the final EOF,
+and a pool of up to 65,536 bytes. It checks record extents, ordering,
+positions, unsigned bounds, EOF placement, keyword IDs, and string-pool
+ranges before interpreting the tokens.
+
+The parser checks syntax only, including draft grammar forms that
+dilocc0 does not compile (for instance generic type syntax). DLT1 does
+not preserve identifier spelling, so it cannot yet resolve names,
+check types or permissions, or construct an AST with identifier text.
+It does not generate executable code. The next frontend stage needs
+the original source alongside its tokens or a revised container.
+
+Native Linux x86-64 binary: 22,959 bytes; SHA-256
+`d40aed046fdf2539a03936a1a5ce02b531ef8dc538106faa013d95303c6cb472`.

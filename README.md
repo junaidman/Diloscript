@@ -6,7 +6,7 @@
 
 Diloscript is an experimental, statically typed programming language. We're working on the language specification and an independent native compiler. The long-term goal is to build the compiler in Diloscript itself.
 
-There is no compiler to download yet. The examples below are part of the draft specification.
+A native stage0 compiler now builds a subset of the language on Linux x86-64. There is no packaged release yet.
 
 ## Hello, world
 
@@ -24,7 +24,7 @@ A source file has a `.dilo` extension. A unit declares the external operations i
 
 ## The compiler
 
-We plan to start with a small bootstrap seed, then use it to compile successive versions of a compiler written in Diloscript. The native backend will emit machine code directly. The intent is to avoid permanent reliance on another language's compiler or LLVM. The bootstrapping process, target ABI and executable format still need to be specified.
+The bootstrap starts with a small x86-64 machine-code seed and builds successive assemblers, then `dilocc0`, which emits Linux ELF executables directly. The lexer and syntax parser are now written in Diloscript and built by `dilocc0`. The remaining frontend and backend work is needed before the compiler can build itself. See [the bootstrap notes](docs/bootstrap.md) for the build chain and [compiler frontend](compiler/README.md) for tests.
 
 Memory management, the type system and access control are being designed alongside the compiler. We want to measure the cost of these choices rather than make performance claims before there are working binaries.
 
