@@ -121,3 +121,142 @@ compiler or linker is necessary to rebuild the seed from this source.
 The 35 shell checks cover malformed input, forward/backward references,
 buffer limits, exact reconstruction, and executable output. The resolver
 still does not parse instruction mnemonics or Diloscript source.
+
+## Minimal mnemonics (fourth seed)
+
+`hex2` is a 1,299-byte Linux x86-64 executable built by `hex1` from
+`hex2.hexsrc`. It preserves raw hexadecimal bytes, comments and `hex1`
+label resolution, and adds a minimal ASCII case-insensitive mnemonic
+translator for five instructions.
+
+- `hex2.hexsrc`: annotated `hex1` source for the 1,299-byte executable
+  (22 labels used: `A`-`R`, `W`-`Z`; zero external build dependencies).
+- `hello.hex2src`: Hello World ELF source using `SYSCALL`, `XOR EDI,EDI`,
+  `hex1` labels (`:E`, `:X`, `:M`, `@E`, `@X`, `@M`) and raw hex for the
+  remaining instructions.
+- `test-hex2.sh`: 100 shell checks covering raw hex compatibility,
+  mnemonics, case insensitivity, label mixing, malformed input, buffer
+  limits, self-reproduction, I/O errors and execution of generated ELFs.
+
+### Exact input syntax
+
+Input is read from standard input up to 65,536 bytes (`0x10000`). Input
+longer than 65,536 bytes exits with status `2` and writes nothing.
+
+- **Whitespace**: ASCII space (`0x20`), tab (`0x09`), LF (`0x0A`) and CR
+  (`0x0D`) separate tokens.
+- **Comments**: `#` starts a comment running through CR, LF or EOF.
+  Comments may contain arbitrary bytes (including `0x00` and `0xFF`) and
+  do not discard a pending hex nibble.
+- **Labels**: `:A` through `:Z` defines a label at the current output
+  offset; `@A` through `@Z` emits a signed 32-bit little-endian
+  displacement from the end of that 4-byte field to the target label.
+  Both require a byte boundary (no pending hex nibble). Forward and
+  backward references work. Duplicate definitions, missing labels and
+  label characters outside uppercase `A`-`Z` exit `2`.
+- **Words**: a maximal contiguous run of ASCII `[0-9A-Za-z_]` is read as
+  one word, stopping at whitespace, `#`, `:`, `@` or EOF (any other
+  trailing byte fails on the next token with exit `2`).
+  - **Raw hex word**: if every byte in the word is in `[0-9A-Fa-f]`, its
+    digits feed the nibble accumulator in order (preserving `hex1`
+    behavior, including split nibbles across comments such as
+    `4# comment\r8`). An odd total nibble count at EOF, `:`, `@` or a
+    mnemonic exits `2`.
+  - **Mnemonic word**: if the word contains at least one non-hex word
+    character (`[G-Zg-z_]`), it must start at a byte boundary and match
+    one of the supported forms below (ASCII case-insensitive):
+
+| Syntax | Encoding (hex) | Size |
+| --- | --- | --- |
+| `NOP` | `90` | 1 byte |
+| `RET` | `c3` | 1 byte |
+| `SYSCALL` | `0f 05` | 2 bytes |
+| `XOR EAX,EAX` | `31 c0` | 2 bytes |
+| `XOR EDI,EDI` | `31 ff` | 2 bytes |
+
+For `XOR`, at least one ASCII space or tab is required after `XOR`, and
+zero or more spaces or tabs are allowed around `,`. Newlines and `#`
+comments are not allowed inside a `XOR` instruction. Unrecognized words,
+glued forms (such as `0NOP`, `NOPX`, `NOPNOP`, `0g`, `0x90`, `XOREAX,EAX`)
+and unsupported operands (`XOR EAX,EDI`, `XOR EDI,EAX`, `XOR ECX,ECX`,
+`XOR RAX,RAX`) exit `2`.
+
+### Runtime, exit codes and limits
+
+`hex2` uses a single 204,800-byte (`0x32000`) anonymous read/write `mmap`
+region holding the 65,537-byte input read window, a 131,072-byte
+(`0x20000`) output buffer (bounding the worst-case expansion of 2 bytes
+of `@A` to 4 bytes of output) and 26 `uint32_t` label slots. It scans
+twice: pass 0 validates syntax, records labels and computes output
+offsets; pass 1 writes bytes and resolves displacements.
+
+- Exit `0`: all output written to stdout.
+- Exit `1`: `mmap`, `read` or `write` error (`EINTR` is retried on
+  `read` and `write`).
+- Exit `2`: malformed input, unknown/unsupported mnemonic, label error,
+  pending nibble error or input over 65,536 bytes. No stdout bytes are
+  emitted on exit `2`.
+
+The ELF has one read/execute `PT_LOAD` segment, a non-executable
+`PT_GNU_STACK` segment (`rw-`), and no dynamic library or interpreter
+dependencies.
+
+**Limitations:**
+
+- Only `NOP`, `RET`, `SYSCALL`, `XOR EAX,EAX` and `XOR EDI,EDI` are
+  translated. Instructions such as `MOV`, `ADD`, `JMP`, `CALL`, other
+  registers, immediates and general `XOR r32,r32` pairs are not
+  supported.
+- Words made solely of hex letters (such as `DEAD` or `CAFE`) are still
+  parsed as raw hex nibbles to preserve `hex1` compatibility. `ADD`
+  alone or `ADD EAX,EAX` exits `2`, whereas `ADD 0` would decode as hex
+  `ad d0`.
+- Labels remain restricted to 26 single uppercase letters (`A`-`Z`).
+- Input is capped at 65,536 bytes and output at 131,072 bytes.
+- Only Linux x86-64 is targeted; `hex2` does not parse Diloscript syntax.
+
+### Build and test
+
+On Linux x86-64, from this directory:
+
+```sh
+chmod +x hex0.elf
+./hex0.elf < hex0c.hex > hex0c.elf
+chmod +x hex0c.elf
+./hex0c.elf < hex1.hexsrc > hex1.elf
+chmod +x hex1.elf
+./hex1.elf < hex2.hexsrc > hex2.elf
+chmod +x hex2.elf
+./hex2.elf < hex2.hexsrc > rebuilt.elf
+cmp hex2.elf rebuilt.elf
+./hex2.elf < hello.hex2src > hello.elf
+chmod +x hello.elf
+./hello.elf
+sh test-hex2.sh
+```
+
+`hello.hex2src` produces the exact same 262-byte `hello.elf` as
+`hello.hexsrc` and `hello.hex1src` (`Hello from Diloscript bootstrap!`).
+On non-x86-64 hosts with QEMU user-mode emulation installed, run
+`RUNNER=qemu-x86_64 sh test-hex2.sh`.
+
+Expected SHA-256 sums:
+
+```text
+948419d0e83516a9b20db09242720fab1faf792a3727a092ece53c823e6dfade  hex2.elf
+90471e1980d1b24eabc3a51cf5c2bd65185c0485006e6a50ee24cb3ec4c0d2f5  hello.elf
+```
+
+`hex2.elf` and `hello.elf` are build artifacts and are not committed.
+`llvm-objdump` was used only during development to inspect generated
+instruction bytes; no external assembler, compiler, Python, C, Rust or
+LLVM is required to build or run `hex2`.
+
+`hex2` and `test-hex2.sh` (100/100 checks) were verified on
+`aarch64 Android (Termux)` using `qemu-x86_64` 11.1.4 rather than
+bare-metal Linux x86-64. `test-hex2.sh` tests I/O errors with
+`0>/dev/null` and `1</dev/null` so `-EBADF` is triggered both natively
+and under Android bionic (which reopens closed stdio descriptors `0`/`1`
+to `/dev/null` before executing a binary). The earlier `test-hex0c.sh`
+and `test-hex1.sh` scripts remain unchanged and pass all checks under
+`qemu-x86_64` once those two redirections are replaced accordingly.

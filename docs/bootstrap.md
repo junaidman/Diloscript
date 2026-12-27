@@ -15,3 +15,14 @@ The first compiler is a special case. Diloscript source cannot be executed until
 A seed is not proof of self-hosting. We will call the compiler self-hosting only after it builds a working compiler from its own source. Bootstrapping also does not make code trustworthy by itself; provenance and reproducible builds matter.
 
 The first host and target are not yet selected. ARM64 and x86-64 are priorities. OS-specific executable formats, system calls, ABI and debugging support will be handled separately. Supporting a target or linking to existing platform libraries does not make those libraries a required compiler dependency.
+
+## Current bootstrap experiment
+
+[bootstrap/experiments/x86_64-linux](../bootstrap/experiments/x86_64-linux/README.md) contains a four-stage Linux x86-64 seed chain (`hex0` -> `hex0c` -> `hex1` -> `hex2`):
+
+- `hex0` (338 bytes): raw hexadecimal decoder committed as both source and binary.
+- `hex0c` (477 bytes): adds `#` line comments and `EINTR` retries.
+- `hex1` (657 bytes): resolves `:A`-`:Z` definitions and `@A`-`@Z` signed 32-bit relative references in two passes.
+- `hex2` (1,299 bytes): preserves raw hex, comments and `hex1` labels, and translates `NOP`, `RET`, `SYSCALL`, `XOR EAX,EAX` and `XOR EDI,EDI`.
+
+Only `hex0.elf` is committed; later stage binaries are rebuilt directly by the preceding stage with no external compiler, assembler, linker or runtime dependencies. These stages are still low-level bootstrap experiments, not a Diloscript compiler.

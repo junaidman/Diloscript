@@ -1,0 +1,370 @@
+# ELF64 header: Linux x86-64, entry 0x4000b0, RX file segment, non-executable stack.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # 0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # 0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
+13 05 00 00 00 00 00 00 13 05 00 00 00 00 00 00 # 0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # 00a0
+
+# Native mnemonic-to-machine-code translator (hex2).
+# Offsets in comments include the 176-byte ELF header.
+# Preserves raw hex, comments, and hex1 :A..:Z / @A..@Z labels.
+# Adds NOP, RET, SYSCALL, XOR EAX,EAX and XOR EDI,EDI (ASCII case-insensitive).
+
+# _start:
+b8 09 00 00 00                         # 00b0  mov    eax,0x9              ; sys_mmap
+31 ff                                  # 00b5  xor    edi,edi              ; addr = NULL
+be 00 20 03 00                         # 00b7  mov    esi,0x32000          ; 204,800 bytes
+ba 03 00 00 00                         # 00bc  mov    edx,0x3              ; PROT_READ|PROT_WRITE
+41 ba 22 00 00 00                      # 00c1  mov    r10d,0x22            ; MAP_PRIVATE|MAP_ANONYMOUS
+49 c7 c0 ff ff ff ff                   # 00c7  mov    r8,-1                ; fd = -1
+45 31 c9                               # 00ce  xor    r9d,r9d              ; offset = 0
+0f 05                                  # 00d1  syscall
+48 85 c0                               # 00d3  test   rax,rax
+0f 88 @Y                               # 00d6  js     io_error
+49 89 c4                               # 00dc  mov    r12,rax              ; input buffer base
+4d 8d b4 24 00 10 01 00                # 00df  lea    r14,[r12+0x11000]    ; output buffer base
+4d 8d bc 24 00 10 03 00                # 00e7  lea    r15,[r12+0x31000]    ; 26 label slots
+4c 89 ff                               # 00ef  mov    rdi,r15
+b9 1a 00 00 00                         # 00f2  mov    ecx,26
+b8 ff ff ff ff                         # 00f7  mov    eax,-1               ; unset label sentinel
+fc                                     # 00fc  cld
+f3 ab                                  # 00fd  rep stosd
+45 31 ed                               # 00ff  xor    r13d,r13d            ; input length = 0
+
+:A # read_more
+31 c0                                  # 0102  xor    eax,eax              ; sys_read
+31 ff                                  # 0104  xor    edi,edi              ; stdin
+4b 8d 34 2c                            # 0106  lea    rsi,[r12+r13]
+ba 01 00 01 00                         # 010a  mov    edx,0x10001          ; detect > 65,536 bytes
+4c 29 ea                               # 010f  sub    rdx,r13
+0f 05                                  # 0112  syscall
+48 83 f8 fc                            # 0114  cmp    rax,-4               ; EINTR
+0f 84 @A                               # 0118  je     read_more
+48 85 c0                               # 011e  test   rax,rax
+0f 88 @Y                               # 0121  js     io_error
+74 15                                  # 0127  je     start_passes
+49 01 c5                               # 0129  add    r13,rax
+49 81 fd 00 00 01 00                   # 012c  cmp    r13,0x10000          ; max 65,536 bytes
+0f 87 @Z                               # 0133  ja     input_error
+e9 @A                                  # 0139  jmp    read_more
+
+# start_passes:
+31 db                                  # 013e  xor    ebx,ebx              ; pass 0: validate and record labels
+
+:B # new_pass
+45 31 c0                               # 0140  xor    r8d,r8d              ; input index = 0
+45 31 c9                               # 0143  xor    r9d,r9d              ; output offset = 0
+41 ba ff ff ff ff                      # 0146  mov    r10d,-1              ; no pending hex nibble
+
+:C # scan
+4d 39 e8                               # 014c  cmp    r8,r13
+0f 83 @P                               # 014f  jae    finish_pass
+43 0f b6 04 04                         # 0155  movzx  eax,byte [r12+r8]
+49 ff c0                               # 015a  inc    r8
+3c 23                                  # 015d  cmp    al,0x23              ; '#'
+0f 84 @D                               # 015f  je     comment
+3c 20                                  # 0165  cmp    al,0x20              ; ' '
+0f 84 @C                               # 0167  je     scan
+3c 09                                  # 016d  cmp    al,0x09              ; '\t'
+0f 84 @C                               # 016f  je     scan
+3c 0a                                  # 0175  cmp    al,0x0a              ; '\n'
+0f 84 @C                               # 0177  je     scan
+3c 0d                                  # 017d  cmp    al,0x0d              ; '\r'
+0f 84 @C                               # 017f  je     scan
+3c 3a                                  # 0185  cmp    al,0x3a              ; ':'
+0f 84 @E                               # 0187  je     symbol
+3c 40                                  # 018d  cmp    al,0x40              ; '@'
+0f 84 @E                               # 018f  je     symbol
+e8 @J                                  # 0195  call   classify_char
+85 d2                                  # 019a  test   edx,edx
+0f 84 @Z                               # 019c  jz     input_error
+49 ff c8                               # 01a2  dec    r8                   ; rewind to start of word
+e8 @K                                  # 01a5  call   read_word
+45 85 db                               # 01aa  test   r11d,r11d            ; any non-hex char in word?
+0f 85 @G                               # 01ad  jnz    mnemonic_word
+e9 @F                                  # 01b3  jmp    hex_word
+
+:D # comment
+4d 39 e8                               # 01b8  cmp    r8,r13
+0f 83 @P                               # 01bb  jae    finish_pass
+43 8a 04 04                            # 01c1  mov    al,byte [r12+r8]
+49 ff c0                               # 01c5  inc    r8
+3c 0a                                  # 01c8  cmp    al,0x0a              ; '\n'
+0f 84 @C                               # 01ca  je     scan
+3c 0d                                  # 01d0  cmp    al,0x0d              ; '\r'
+0f 84 @C                               # 01d2  je     scan
+e9 @D                                  # 01d8  jmp    comment
+
+:E # symbol
+41 83 fa ff                            # 01dd  cmp    r10d,-1              ; must be at byte boundary
+0f 85 @Z                               # 01e1  jne    input_error
+4d 39 e8                               # 01e7  cmp    r8,r13
+0f 83 @Z                               # 01ea  jae    input_error
+43 0f b6 0c 04                         # 01f0  movzx  ecx,byte [r12+r8]
+49 ff c0                               # 01f5  inc    r8
+83 e9 41                               # 01f8  sub    ecx,0x41             ; 'A'
+83 f9 19                               # 01fb  cmp    ecx,25               ; 'A'..'Z'
+0f 87 @Z                               # 01fe  ja     input_error
+3c 40                                  # 0204  cmp    al,0x40              ; '@'
+0f 84 @I                               # 0206  je     reference
+85 db                                  # 020c  test   ebx,ebx
+0f 85 @C                               # 020e  jne    scan                 ; skip label def on pass 1
+41 83 3c 8f ff                         # 0214  cmp    dword [r15+rcx*4],-1 ; duplicate?
+0f 85 @Z                               # 0219  jne    input_error
+45 89 0c 8f                            # 021f  mov    dword [r15+rcx*4],r9d
+e9 @C                                  # 0223  jmp    scan
+
+:I # reference
+85 db                                  # 0228  test   ebx,ebx
+74 17                                  # 022a  je     ref_reserve          ; pass 0 only reserves 4 bytes
+41 8b 04 8f                            # 022c  mov    eax,dword [r15+rcx*4]
+83 f8 ff                               # 0230  cmp    eax,-1               ; undefined label?
+0f 84 @Z                               # 0233  je     input_error
+44 29 c8                               # 0239  sub    eax,r9d
+83 e8 04                               # 023c  sub    eax,4                ; target - (ref + 4)
+43 89 04 0e                            # 023f  mov    dword [r14+r9],eax
+49 83 c1 04                            # 0243  add    r9,4
+e9 @C                                  # 0247  jmp    scan
+
+:F # hex_word
+48 85 c9                               # 024c  test   rcx,rcx
+0f 84 @C                               # 024f  je     scan
+0f b6 06                               # 0255  movzx  eax,byte [rsi]
+48 ff c6                               # 0258  inc    rsi
+48 ff c9                               # 025b  dec    rcx
+3c 39                                  # 025e  cmp    al,0x39              ; '9'
+76 06                                  # 0260  jbe    hex_digit
+0c 20                                  # 0262  or     al,0x20              ; lowercase A-F
+2c 57                                  # 0264  sub    al,0x57              ; 'a' -> 10
+eb 02                                  # 0266  jmp    hex_nibble
+2c 30                                  # 0268  sub    al,0x30              ; '0' -> 0
+41 83 fa ff                            # 026a  cmp    r10d,-1
+75 0a                                  # 026e  jne    hex_pair
+44 0f b6 d0                            # 0270  movzx  r10d,al
+41 c1 e2 04                            # 0274  shl    r10d,4               ; store high nibble
+eb d2                                  # 0278  jmp    hex_loop
+44 08 d0                               # 027a  or     al,r10b
+43 88 04 0e                            # 027d  mov    byte [r14+r9],al
+49 ff c1                               # 0281  inc    r9
+41 ba ff ff ff ff                      # 0284  mov    r10d,-1
+eb c0                                  # 028a  jmp    hex_loop
+
+:G # mnemonic_word
+41 83 fa ff                            # 028c  cmp    r10d,-1              ; must be at byte boundary
+0f 85 @Z                               # 0290  jne    input_error
+48 8d 3d @O                            # 0296  lea    rdi,[rip+lit_table]  ; "nop"
+ba 03 00 00 00                         # 029d  mov    edx,3
+e8 @N                                  # 02a2  call   eq_ci
+85 c0                                  # 02a7  test   eax,eax
+74 0d                                  # 02a9  jz     chk_ret
+43 c6 04 0e 90                         # 02ab  mov    byte [r14+r9],0x90   ; NOP
+49 ff c1                               # 02b0  inc    r9
+e9 @C                                  # 02b3  jmp    scan
+48 8d 3d @O                            # 02b8  lea    rdi,[rip+lit_table]
+48 83 c7 03                            # 02bf  add    rdi,3                ; "ret"
+ba 03 00 00 00                         # 02c3  mov    edx,3
+e8 @N                                  # 02c8  call   eq_ci
+85 c0                                  # 02cd  test   eax,eax
+74 0d                                  # 02cf  jz     chk_syscall
+43 c6 04 0e c3                         # 02d1  mov    byte [r14+r9],0xc3   ; RET
+49 ff c1                               # 02d6  inc    r9
+e9 @C                                  # 02d9  jmp    scan
+48 8d 3d @O                            # 02de  lea    rdi,[rip+lit_table]
+48 83 c7 06                            # 02e5  add    rdi,6                ; "syscall"
+ba 07 00 00 00                         # 02e9  mov    edx,7
+e8 @N                                  # 02ee  call   eq_ci
+85 c0                                  # 02f3  test   eax,eax
+74 14                                  # 02f5  jz     chk_xor
+43 c6 04 0e 0f                         # 02f7  mov    byte [r14+r9],0x0f   ; SYSCALL
+43 c6 44 0e 01 05                      # 02fc  mov    byte [r14+r9+1],0x05
+49 83 c1 02                            # 0302  add    r9,2
+e9 @C                                  # 0306  jmp    scan
+48 8d 3d @O                            # 030b  lea    rdi,[rip+lit_table]
+48 83 c7 0d                            # 0312  add    rdi,13               ; "xor"
+ba 03 00 00 00                         # 0316  mov    edx,3
+e8 @N                                  # 031b  call   eq_ci
+85 c0                                  # 0320  test   eax,eax
+0f 85 @H                               # 0322  jnz    parse_xor
+e9 @Z                                  # 0328  jmp    input_error          ; unknown mnemonic
+
+:H # parse_xor
+4c 89 c7                               # 032d  mov    rdi,r8               ; save pos before hws
+e8 @L                                  # 0330  call   skip_hws
+49 39 f8                               # 0335  cmp    r8,rdi               ; require >= 1 space/tab
+0f 84 @Z                               # 0338  je     input_error
+e8 @M                                  # 033e  call   parse_reg            ; al = 0xc0 (eax) or 0xff (edi)
+50                                     # 0343  push   rax                  ; save dst ModRM byte
+e8 @L                                  # 0344  call   skip_hws
+4d 39 e8                               # 0349  cmp    r8,r13
+0f 83 @Z                               # 034c  jae    input_error
+43 80 3c 04 2c                         # 0352  cmp    byte [r12+r8],0x2c   ; ','
+0f 85 @Z                               # 0357  jne    input_error
+49 ff c0                               # 035d  inc    r8
+e8 @L                                  # 0360  call   skip_hws
+e8 @M                                  # 0365  call   parse_reg            ; al = 0xc0 (eax) or 0xff (edi)
+5a                                     # 036a  pop    rdx                  ; restore dst ModRM byte
+38 d0                                  # 036b  cmp    al,dl                ; only EAX,EAX and EDI,EDI
+0f 85 @Z                               # 036d  jne    input_error
+43 c6 04 0e 31                         # 0373  mov    byte [r14+r9],0x31   ; XOR r32,r32
+43 88 44 0e 01                         # 0378  mov    byte [r14+r9+1],al   ; ModRM (0xc0 or 0xff)
+49 83 c1 02                            # 037d  add    r9,2
+e9 @C                                  # 0381  jmp    scan
+
+:J # classify_char
+3c 30                                  # 0386  cmp    al,0x30              ; '0'
+72 20                                  # 0388  jb     cls_not
+3c 39                                  # 038a  cmp    al,0x39              ; '9'
+76 1f                                  # 038c  jbe    cls_hex
+3c 41                                  # 038e  cmp    al,0x41              ; 'A'
+72 18                                  # 0390  jb     cls_not
+3c 46                                  # 0392  cmp    al,0x46              ; 'F'
+76 17                                  # 0394  jbe    cls_hex
+3c 5a                                  # 0396  cmp    al,0x5a              ; 'Z'
+76 19                                  # 0398  jbe    cls_nonhex
+3c 5f                                  # 039a  cmp    al,0x5f              ; '_'
+74 15                                  # 039c  je     cls_nonhex
+3c 61                                  # 039e  cmp    al,0x61              ; 'a'
+72 08                                  # 03a0  jb     cls_not
+3c 66                                  # 03a2  cmp    al,0x66              ; 'f'
+76 07                                  # 03a4  jbe    cls_hex
+3c 7a                                  # 03a6  cmp    al,0x7a              ; 'z'
+76 09                                  # 03a8  jbe    cls_nonhex
+31 d2                                  # 03aa  xor    edx,edx
+c3                                     # 03ac  ret
+ba 01 00 00 00                         # 03ad  mov    edx,1
+c3                                     # 03b2  ret
+ba 02 00 00 00                         # 03b3  mov    edx,2
+c3                                     # 03b8  ret
+
+:K # read_word
+4c 89 c6                               # 03b9  mov    rsi,r8               ; start index
+45 31 db                               # 03bc  xor    r11d,r11d            ; has_nonhex = 0
+4d 39 e8                               # 03bf  cmp    r8,r13
+73 1e                                  # 03c2  jae    rw_done
+43 0f b6 04 04                         # 03c4  movzx  eax,byte [r12+r8]
+e8 @J                                  # 03c9  call   classify_char
+85 d2                                  # 03ce  test   edx,edx
+74 10                                  # 03d0  jz     rw_done
+83 fa 02                               # 03d2  cmp    edx,2
+75 06                                  # 03d5  jne    rw_next
+41 bb 01 00 00 00                      # 03d7  mov    r11d,1
+49 ff c0                               # 03dd  inc    r8
+eb dd                                  # 03e0  jmp    rw_loop
+4c 89 c1                               # 03e2  mov    rcx,r8
+48 29 f1                               # 03e5  sub    rcx,rsi              ; length
+4c 01 e6                               # 03e8  add    rsi,r12              ; word pointer
+c3                                     # 03eb  ret
+
+:L # skip_hws
+4d 39 e8                               # 03ec  cmp    r8,r13
+73 11                                  # 03ef  jae    hws_done
+43 8a 04 04                            # 03f1  mov    al,byte [r12+r8]
+3c 20                                  # 03f5  cmp    al,0x20              ; ' '
+74 04                                  # 03f7  je     hws_inc
+3c 09                                  # 03f9  cmp    al,0x09              ; '\t'
+75 05                                  # 03fb  jne    hws_done
+49 ff c0                               # 03fd  inc    r8
+eb ea                                  # 0400  jmp    hws_loop
+c3                                     # 0402  ret
+
+:M # parse_reg
+4d 39 e8                               # 0403  cmp    r8,r13
+0f 83 @Z                               # 0406  jae    input_error
+e8 @K                                  # 040c  call   read_word
+48 85 c9                               # 0411  test   rcx,rcx
+0f 84 @Z                               # 0414  jz     input_error
+48 8d 3d @O                            # 041a  lea    rdi,[rip+lit_table]
+48 83 c7 10                            # 0421  add    rdi,16               ; "eax"
+ba 03 00 00 00                         # 0425  mov    edx,3
+e8 @N                                  # 042a  call   eq_ci
+85 c0                                  # 042f  test   eax,eax
+74 03                                  # 0431  jz     reg_edi
+b0 c0                                  # 0433  mov    al,0xc0              ; ModRM 11 000 000
+c3                                     # 0435  ret
+48 8d 3d @O                            # 0436  lea    rdi,[rip+lit_table]
+48 83 c7 13                            # 043d  add    rdi,19               ; "edi"
+ba 03 00 00 00                         # 0441  mov    edx,3
+e8 @N                                  # 0446  call   eq_ci
+85 c0                                  # 044b  test   eax,eax
+0f 84 @Z                               # 044d  jz     input_error
+b0 ff                                  # 0453  mov    al,0xff              ; ModRM 11 111 111
+c3                                     # 0455  ret
+
+:N # eq_ci
+31 c0                                  # 0456  xor    eax,eax
+48 39 d1                               # 0458  cmp    rcx,rdx
+75 2a                                  # 045b  jne    eq_done
+45 31 db                               # 045d  xor    r11d,r11d
+49 39 d3                               # 0460  cmp    r11,rdx
+73 1a                                  # 0463  jae    eq_match
+42 0f b6 04 1e                         # 0465  movzx  eax,byte [rsi+r11]
+3c 41                                  # 046a  cmp    al,0x41              ; 'A'
+72 06                                  # 046c  jb     eq_cmp
+3c 5a                                  # 046e  cmp    al,0x5a              ; 'Z'
+77 02                                  # 0470  ja     eq_cmp
+04 20                                  # 0472  add    al,0x20              ; ASCII tolower
+42 3a 04 1f                            # 0474  cmp    al,byte [rdi+r11]
+75 0b                                  # 0478  jne    eq_nomatch
+49 ff c3                               # 047a  inc    r11
+eb e1                                  # 047d  jmp    eq_loop
+b8 01 00 00 00                         # 047f  mov    eax,1
+c3                                     # 0484  ret
+31 c0                                  # 0485  xor    eax,eax
+c3                                     # 0487  ret
+
+:P # finish_pass
+41 83 fa ff                            # 0488  cmp    r10d,-1              ; dangling hex nibble?
+0f 85 @Z                               # 048c  jne    input_error
+85 db                                  # 0492  test   ebx,ebx
+0f 85 @Q                               # 0494  jne    write_begin
+ff c3                                  # 049a  inc    ebx                  ; switch to pass 1
+e9 @B                                  # 049c  jmp    new_pass
+
+:Q # write_begin
+4d 89 f4                               # 04a1  mov    r12,r14              ; write ptr = output buffer
+4d 89 cd                               # 04a4  mov    r13,r9               ; remaining = output length
+
+:R # write_more
+4d 85 ed                               # 04a7  test   r13,r13
+0f 84 @W                               # 04aa  je     success
+b8 01 00 00 00                         # 04b0  mov    eax,1                ; sys_write
+bf 01 00 00 00                         # 04b5  mov    edi,1                ; stdout
+4c 89 e6                               # 04ba  mov    rsi,r12
+4c 89 ea                               # 04bd  mov    rdx,r13
+0f 05                                  # 04c0  syscall
+48 83 f8 fc                            # 04c2  cmp    rax,-4               ; EINTR
+0f 84 @R                               # 04c6  je     write_more
+48 85 c0                               # 04cc  test   rax,rax
+0f 8e @Y                               # 04cf  jle    io_error
+49 01 c4                               # 04d5  add    r12,rax
+49 29 c5                               # 04d8  sub    r13,rax
+e9 @R                                  # 04db  jmp    write_more
+
+:W # success
+31 ff                                  # 04e0  xor    edi,edi
+e9 @X                                  # 04e2  jmp    exit
+
+:Y # io_error
+bf 01 00 00 00                         # 04e7  mov    edi,1
+e9 @X                                  # 04ec  jmp    exit
+
+:Z # input_error
+bf 02 00 00 00                         # 04f1  mov    edi,2
+
+:X # exit
+b8 3c 00 00 00                         # 04f6  mov    eax,60               ; sys_exit
+0f 05                                  # 04fb  syscall
+
+:O # lit_table
+6e 6f 70                               # 04fd  +0  "nop"
+72 65 74                               # 0500  +3  "ret"
+73 79 73 63 61 6c 6c                   # 0503  +6  "syscall"
+78 6f 72                               # 050a  +13 "xor"
+65 61 78                               # 050d  +16 "eax"
+65 64 69                               # 0510  +19 "edi"
