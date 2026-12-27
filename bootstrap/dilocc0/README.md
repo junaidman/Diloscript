@@ -1,6 +1,6 @@
 # dilocc0
 
-`dilocc0` is the first Diloscript compiler stage: a 10,577-byte standalone
+`dilocc0` is the first Diloscript compiler stage: a 11,669-byte standalone
 Linux x86-64 executable written in `hex4` symbolic assembly and built
 through the committed bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` ->
 `hex2` -> `hex3` -> `hex4` -> `dilocc0`). It reads `.dilo` source from
@@ -12,9 +12,9 @@ self-hosted Diloscript compiler.
 
 ## Files
 
-- `dilocc0.hex4src`: compiler source in `hex4` syntax (170 named symbols,
-  55,725 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
-- `test-dilocc0.sh`: 151 end-to-end shell checks (supports optional
+- `dilocc0.hex4src`: compiler source in `hex4` syntax (184 named symbols,
+  61,517 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+- `test-dilocc0.sh`: 201 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
@@ -90,35 +90,50 @@ Supported program structure:
   other access path are rejected).
 - Zero or more `routine <ident>([<params>]) returns <type> <body> end`
   declarations before `entry` (max 64 routines, max 8 parameters each;
-  types are `i32`, `i64` and `bool`). Parameter names must be unique
-  within the routine and cannot be reassigned or redeclared as locals.
-  Routine names cannot duplicate another routine or `entry`; calling
-  `entry` as a routine is rejected.
+  return types are `i32`, `i64`, `bool`, `text` and `void`; parameter and
+  local types are `i32`, `i64`, `bool` and `text`). Parameter names must
+  be unique within the routine and cannot be reassigned or redeclared as
+  locals. Routine names cannot duplicate another routine or `entry`;
+  calling `entry` as a routine is rejected.
 - One `entry <ident> returns i32 <body> end` (required for executable
-  output, followed immediately by EOF; `i64` and `bool` entry return
-  types are rejected with `entry must return i32`).
+  output, followed immediately by EOF; `i64`, `bool`, `text` and `void`
+  entry return types are rejected with `entry must return i32`).
 - Statements:
-  - `stdout.write("<string>");` (requires unit-level `access
-    stdout.write;`, enforced inside routines as well). Non-empty writes
-    loop on `EINTR` and partial writes and exit `1` on write failure;
-    empty strings emit no syscall.
-  - `<routine>(<args>);` (statement call; return value discarded).
-  - `bind <ident> of <type> = <expr>;` (immutable; `i32`, `i64` or
-    `bool`).
-  - `vary <ident> of <type> = <expr>;` (mutable; `i32`, `i64` or
-    `bool`).
+  - `stdout.write(<text_expr>);` (requires unit-level `access
+    stdout.write;`, enforced inside routines as well; accepts any `text`
+    expression including literals, variables, parameters and calls).
+    Non-empty writes loop on `EINTR` and partial writes and exit `1` on
+    write failure; empty `text` emits no syscall.
+  - `<routine>(<args>);` (statement call; allowed for `void` and
+    non-void routines, return value discarded).
+  - `bind <ident> of <type> = <expr>;` (immutable; `i32`, `i64`, `bool`
+    or `text`).
+  - `vary <ident> of <type> = <expr>;` (mutable; `i32`, `i64`, `bool` or
+    `text`).
   - `<ident> = <expr>;` (requires declared `vary` binding of matching
     type; no implicit conversions).
   - `when <bool_expr> then <body> [otherwise <body>] end`.
-  - `give <expr>;` (must match enclosing routine's return type or `i32`
-    in `entry`, and must hold on every reachable path; terminates
-    process in `entry`, returns from frame in routines).
+  - `give <expr>;` in non-void routines and `entry` (must match return
+    type and hold on every reachable path; bare `give;` is rejected).
+  - `give;` in `void` routines (`give <expr>;` is rejected). Per
+    [docs/language.md](../../docs/language.md), reaching the end of a
+    `void` routine returns cleanly with no fabricated return value.
 - Expressions (stack-based runtime evaluation, max nesting depth 64;
-  result in `eax`/`rax`, `bool` normalized to `0` or `1`, types tracked
-  strictly as `i32`, `i64` or `bool` with no implicit conversions):
+  scalar results in `eax`/`rax`, `bool` normalized to `0` or `1`, `text`
+  as `(rax=ptr, rdx=len)`, types tracked strictly with no implicit
+  conversions; `void` calls are rejected in expression position):
   - Literals: decimal signed integers (`i32`: `-2147483648`..`2147483647`;
     `i64`: `-9223372036854775808`..`9223372036854775807`), `true`,
-    `false`.
+    `false`, and double-quoted string literals (`text`).
+  - Text representation and UTF-8: immutable `(ptr, len)` byte slice,
+    not NUL-terminated. Non-empty literal bytes live in the read-only
+    `PT_LOAD` (`r-x`) segment for the lifetime of the process, so
+    returning a `text` value never produces a dangling stack pointer.
+    Empty `text` is `(0, 0)` and is never dereferenced by `stdout.write`
+    or `==`/`!=`. Escape sequences (`\\`, `\"`, `\n`, `\r`, `\t`) are
+    decoded at lex time; multi-byte UTF-8 sequences (`0x80`..`0xff`) are
+    preserved verbatim byte-for-byte without normalization or
+    well-formedness validation.
   - Contextual literal typing: declarations, assignments, `give`,
     routine arguments, parenthesized subexpressions and the RHS of binary
     operators supply an expected integer type. Direct `- INT` handles
@@ -129,29 +144,37 @@ Supported program structure:
     `i32` if in `i32` range and `i64` otherwise. Thus `counter == 100`
     works for `i64` `counter`, while `100 == counter` is rejected as a
     type mismatch.
-  - Identifiers (declared `i32`, `i64` or `bool` variables or
+  - Identifiers (declared `i32`, `i64`, `bool` or `text` variables or
     parameters; self-referential initializers are rejected because a
     variable is added after evaluating its RHS).
   - Routine calls `<routine>(<args>)` (argument count and per-argument
-    types checked; supports forward calls, nested calls and recursion).
+    types checked; supports forward calls, nested calls and recursion;
+    `void` calls rejected in expression position).
   - Parentheses `(<expr>)`.
   - Unary `-` (`i32` or `i64`) and `not` (`bool`).
   - Binary `*`, `/`, `%`, `+`, `-` (`i32` or `i64`, standard precedence,
     left-associative; both operands must have the same integer type).
   - Signed comparisons `<`, `<=`, `>`, `>=` (two matching `i32` or `i64`
-    operands, returning `bool`).
-  - Equality `==`, `!=` (two matching `i32`, `i64` or `bool` operands,
-    returning `bool`; `1 == 2 == 3` is rejected, while `1 == 2 == false`
-    compares two `bool` values).
+    operands, returning `bool`; rejected for `text` and `bool`).
+  - Equality `==`, `!=` (two matching `i32`, `i64`, `bool` or `text`
+    operands, returning `bool`; `text` equality compares length and raw
+    bytes rather than pointer addresses; `1 == 2 == 3` and `"a" == "b"
+    == "c"` are rejected, while `1 == 2 == false` compares two `bool`
+    values).
   - Logical `and`/`or` operators are not in
     [grammar/diloscript.ebnf](../../grammar/diloscript.ebnf) and are not
     implemented.
 
 Variable storage uses a fixed 512-byte stack frame (`push rbp; mov rbp,
-rsp; sub rsp, 512`), assigning slots `[rbp - 8]` through `[rbp - 512]`
-in lexical-stack order. `parse_body` saves `var_count` on entry and
-restores it on exit (including blocks with early `give`) for `entry` and
-each `when`/`otherwise` branch:
+rsp; sub rsp, 512`), tracked separately by `var_count` (max 64 entries)
+and `slot_bytes` (max 512 bytes) in lexical-stack order. Scalar bindings
+(`i32`, `i64`, `bool`) allocate 8 bytes at `[rbp - slot_off]`; `text`
+bindings allocate 16 bytes (`ptr` at `[rbp - slot_off]`, `len` at
+`[rbp - slot_off + 8]`). Thus up to 64 scalars, 32 `text` values, or any
+non-overlapping mix fitting within 512 bytes may be live at once.
+`parse_body` saves both `var_count` and `slot_bytes` on entry and
+restores both on exit (including blocks with early `give`) for `entry`
+and each `when`/`otherwise` branch:
 
 - A binding is visible only in its declaring block and nested blocks;
   reads or assignments after `end` or across sibling branches fail with
@@ -175,21 +198,24 @@ each `when`/`otherwise` branch:
 - Routine prologue: `push rbp; mov rbp, rsp; sub rsp, 512` (`call`
   pushes 8 bytes and `push rbp` restores `rsp % 16 == 0`).
 - Expression temporaries and call arguments each reserve 16 bytes
-  (`sub rsp, 16; mov [rsp], rax`), so `rsp` stays 16-byte aligned at
-  every call site regardless of expression nesting or odd argument
-  counts.
+  (`sub rsp, 16; mov [rsp], rax; mov [rsp + 8], rdx`), so `rsp` stays
+  16-byte aligned at every call site regardless of expression nesting,
+  `text` pairs or odd argument counts.
 - Arguments are evaluated left-to-right and pushed onto the stack;
   parameter `i` (`0 <= i < n`) sits at `[rbp + 16 + (n - 1 - i) * 16]`.
-  On routine entry each parameter is copied into immutable local slot
-  `[rbp - (i + 1) * 8]`.
+  For `text`, `ptr` is at `disp` and `len` is at `disp + 8`. On routine
+  entry each parameter is copied into an immutable local slot (8 bytes
+  for scalars, 16 bytes for `text`).
 - Caller cleans up `n * 16` bytes after `call` (`add rsp, imm32`).
 - Return value is passed in `eax` (`i32`/`bool`, with `bool` normalized
-  to `0` or `1`) or `rax` (`i64`, full 64-bit value). Only `rbp` and
-  `rsp` are callee-saved; all other registers are scratch
-  (`stdout.write` does not modify `rbp` or `rsp`).
-- Routine parameters and local slots each occupy 8 bytes (`[rbp - slot]`)
-  regardless of type; `i64` loads, stores, arithmetic, comparisons and
-  parameter copies use 64-bit (`REX.W`) instructions.
+  to `0` or `1`), `rax` (`i64`, full 64-bit value), or `(rax=ptr,
+  rdx=len)` (`text`). `void` routines emit `mov rsp, rbp; pop rbp; ret`
+  with no fabricated return value. Only `rbp` and `rsp` are callee-saved;
+  all other registers are scratch (`stdout.write` does not modify `rbp`,
+  `rsp` or the source buffer).
+- Local `i64` operations use 64-bit (`REX.W`) loads, stores, arithmetic,
+  comparisons and parameter copies; local `text` values always copy both
+  8-byte words without overlapping adjacent slots.
 - Routine `give` restores the frame (`mov rsp, rbp; pop rbp; ret`). Only
   `entry` invokes Linux `exit(60)`.
 
@@ -234,51 +260,54 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-e2759a0a0775cf51343046add56c6b0a9b551c0bfa98fda05326694058490ec2  dilocc0
-4e5d901b52543ede40dbeab1f262b21a9c6d0cd439a1f98e8f728f60dcd7482b  hello (from examples/hello.dilo)
-884bb24e16315369efc897199be84eac2dfa561c021a4f2bae5f9cd6fdc2615a  square (from examples/square.dilo)
+0a991a0a85ac4a0eef5daec09246265e547dcc010b8ab70d2dc3ea464381f95b  dilocc0
+b510a5d855a734867ea1574d3c74267d51a326b7e40f87a8f0dcd947696860ee  hello (from examples/hello.dilo)
+cdad63e5fac2085d14c67d1e80a5be5cc19d024a2fa46c221b5858695b648f44  square (from examples/square.dilo)
 ```
 
 No Rust, C, Python, LLVM, external assembler, linker or interpreter is
 needed to build or run `dilocc0` or the executables it emits.
 `llvm-objdump` was used only during development to inspect ELF headers
-and disassembled machine code, and Python was used only for a
-development-only randomized arithmetic oracle check outside the build
-path.
+and disassembled machine code.
 
 ## Limitations and next work
 
 - `examples/hello.dilo` and `examples/square.dilo` compile and run
-  unchanged. `examples/filter.dilo` is a library unit with no `entry`
-  point, so compiling it directly exits `2` (`missing entry point`);
-  `test-dilocc0.sh` tests it via an executable harness without modifying
-  the example. `examples/reject-network.dilo` (`void`, `network.send`)
-  and `examples/reject-secret.dilo` (`Secret<text>`, `void`) remain
-  rejected with `unsupported type`.
-- Only `i32`, `i64` and `bool` are implemented. Unsigned integer types,
-  other widths, `text`, `void`, generics, collections, dynamic strings
-  in `stdout.write`, and logical `and`/`or` are not supported.
+  unchanged. `examples/filter.dilo` and `examples/reject-network.dilo`
+  are library units with no `entry` point, so compiling them directly
+  exits `2` (`missing entry point`; pass 1 checks for `entry` before
+  pass 2 compiles routine bodies). `test-dilocc0.sh` tests `filter.dilo`
+  with an executable harness and tests `reject-network.dilo` with an
+  entry harness (which accepts `returns void` and rejects `network.send`
+  with `unsupported call`). `examples/reject-secret.dilo` remains
+  rejected with `unsupported type` (`Secret<text>`).
+- Supported types are `i32`, `i64`, `bool`, immutable `text` (literals,
+  bindings, reassignment, parameters, returns, `==`/`!=`, and
+  `stdout.write`), and `void` (routine return only). Unsigned integers,
+  other widths, generics, collections, UTF-8 validation, string
+  concatenation/indexing/slicing, mutable byte buffers, `stdin.read`,
+  `stderr.write`, loops, ownership/borrowing checks, `Secret<T>`
+  tracking, networking, libraries and logical `and`/`or` are not
+  implemented.
+- Note that `emit_text_lit` emits each non-empty literal occurrence into
+  the 65,536-byte data buffer separately (no literal deduplication), and
+  source input is capped at 65,536 bytes.
 - Unresolved language-design decisions remain conservative/provisional:
   shadowing of an enclosing variable or parameter name is rejected;
   runtime `+`/`-`/`*`/unary `-` wrap; runtime `/` and `%` exit `3` on
   zero divisor and `4` on `MIN / -1` or `MIN % -1`; untyped literals on
   the LHS of comparisons default to `i32` if in range, so `100 ==
-  counter_i64` fails while `counter_i64 == 100` succeeds (and
-  `(1000000 * 1000000) == 1000000000000` wraps the LHS in `i32` before
-  failing type mismatch).
+  counter_i64` fails while `counter_i64 == 100` succeeds.
 - Caps: 64 routines, 8 parameters per routine, 1,024 call relocations,
-  64 simultaneously live variables/parameters per invocation, 48-byte
-  identifiers, 4,094 source tokens, 65,536-byte input and string pool,
-  131,072-byte code buffer, 64 shared nesting levels for blocks, calls
-  and expressions (for example, 62 nested `when true` blocks succeed and
-  63 fail because `parse_expr` and `parse_unary` each take a level), and
-  1,024 `stdout.write` relocations.
+  64 simultaneously live variable entries and 512 bytes of local frame
+  storage per invocation, 48-byte identifiers, 4,094 source tokens,
+  65,536-byte input/string pool/data buffer, 131,072-byte code buffer,
+  64 shared nesting levels for blocks, calls and expressions, and 1,024
+  `stdout.write`/text-literal relocations.
 - Each routine invocation allocates a fixed 512-byte local frame even if
   fewer locals are declared (so very deep recursion consumes ~528 bytes
   plus argument slots per frame).
-- Loops, borrowing/ownership checks, `Secret<T>` tracking, networking,
-  libraries and other targets (ARM64, WebAssembly, Android) are not
-  implemented.
-- Next required work: settle overflow/div-by-zero/shadowing rules in
-  the specification, add `void` routines and `text`/library support, and
-  begin rewriting `diloc` in Diloscript.
+- Next required work: review and approve
+  [docs/source-processing.md](../../docs/source-processing.md) (`while`
+  loop, `stdin.read`, `stderr.write`, byte indexing/slicing and bounded
+  mutable byte buffers) before implementing a Diloscript-written lexer.

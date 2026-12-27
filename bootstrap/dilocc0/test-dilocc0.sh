@@ -220,7 +220,13 @@ expect_err 2 'entry must return i32'
 printf 'unit bad_ret_bool;\nentry main returns bool give true; end\n' > "$tmp/src.dilo"
 expect_err 2 'entry must return i32'
 
-printf 'unit bad_bind_type;\nentry main returns i32 bind x of text = 1; give 0; end\n' > "$tmp/src.dilo"
+printf 'unit bad_ret_text;\nentry main returns text give "x"; end\n' > "$tmp/src.dilo"
+expect_err 2 'entry must return i32'
+
+printf 'unit bad_ret_void;\nentry main returns void give; end\n' > "$tmp/src.dilo"
+expect_err 2 'entry must return i32'
+
+printf 'unit bad_bind_type;\nentry main returns i32 bind x of unknown = 1; give 0; end\n' > "$tmp/src.dilo"
 expect_err 2 'unsupported type'
 
 printf 'unit immut;\nentry main returns i32 bind x of i32 = 1; x = 2; give x; end\n' > "$tmp/src.dilo"
@@ -321,15 +327,23 @@ cp examples/square.dilo "$tmp/src.dilo"
 : > "$tmp/expected"
 compile_and_run 0 "$tmp/expected"
 
-# examples/filter.dilo is routine-only (no entry point).
+# examples/filter.dilo and examples/reject-network.dilo are routine-only (no entry point).
 cp examples/filter.dilo "$tmp/src.dilo"
 expect_err 2 'missing entry point'
 
-# Remaining unsupported repository examples must fail cleanly with clear diagnostics.
-for ex in examples/reject-network.dilo examples/reject-secret.dilo; do
-    cp "$ex" "$tmp/src.dilo"
-    expect_err 2 'unsupported type'
-done
+cp examples/reject-network.dilo "$tmp/src.dilo"
+expect_err 2 'missing entry point'
+
+# With an entry harness, reject-network.dilo parses 'returns void' and rejects network.send.
+{
+    cat examples/reject-network.dilo
+    printf '\nentry main returns i32 sync(); give 0; end\n'
+} > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+
+# reject-secret.dilo uses unsupported generic Secret<text>.
+cp examples/reject-secret.dilo "$tmp/src.dilo"
+expect_err 2 'unsupported type'
 
 # Input size boundary: > 65,536 bytes rejected.
 head -c 65537 /dev/zero | tr '\000' ' ' > "$tmp/src.dilo"
@@ -772,7 +786,7 @@ expect_err 2 'undeclared access stdout.write'
 printf 'unit rtn_after_entry;\nentry main returns i32 give 0; end\nroutine f() returns i32 give 1; end\n' > "$tmp/src.dilo"
 expect_err 2 'unexpected trailing token'
 
-printf 'unit rtn_bad_ret;\nroutine f() returns void give 1; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+printf 'unit rtn_bad_ret;\nroutine f() returns unknown give 1; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
 expect_err 2 'unsupported type'
 
 printf 'unit rtn_ret_mismatch;\nroutine f() returns i64 give true; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
@@ -1185,6 +1199,316 @@ expect_err 2 'type mismatch: expected bool'
 printf 'unit no_and;\nentry main returns i32 when true and false then give 0; end give 1; end\n' > "$tmp/src.dilo"
 expect_err 2 "expected 'then'"
 
+# 13. Native void routines, immutable text (ptr,len), text ==/!=, and stdout.write(text_expr).
+
+# Routine returning text, routine taking text and returning void (explicit give; and fallthrough),
+# conditional selection, nested calls, mutable text reassignment, empty string, escapes, repeated calls.
+cat > "$tmp/src.dilo" <<'EOF'
+unit text_void_demo;
+access stdout.write;
+routine choose(flag of bool) returns text
+    when flag then
+        give "alpha\n";
+    otherwise
+        give "beta\n";
+    end
+end
+routine relay(s of text) returns text
+    bind copy of text = s;
+    when copy == "" then
+        give "<empty>";
+    otherwise
+        give copy;
+    end
+end
+routine emit_line(msg of text) returns void
+    when msg == "" then
+        give;
+    end
+    stdout.write(msg);
+end
+routine emit_twice(msg of text) returns void
+    stdout.write(msg);
+    stdout.write(msg);
+    give;
+end
+routine countdown_msg(n of i32, tag of text) returns void
+    when n <= 0 then
+        give;
+    end
+    stdout.write(tag);
+    countdown_msg(n - 1, tag);
+end
+entry main returns i32
+    bind a of text = choose(true);
+    vary cur of text = choose(false);
+    emit_line(a);
+    emit_line(cur);
+    cur = relay("");
+    stdout.write(cur);
+    stdout.write("\n");
+    cur = relay("nested\t\"q\"\\r\r\n");
+    stdout.write(cur);
+    emit_line("");
+    stdout.write("");
+    emit_twice("X");
+    stdout.write("\n");
+    countdown_msg(3, ".");
+    stdout.write("\n");
+    when cur == "nested\t\"q\"\\r\r\n" then
+        when a != cur then
+            when "" == "" then
+                when "" != "a" then
+                    when "ab" != "abc" then
+                        when "abc" != "ab" then
+                            give 0;
+                        end
+                    end
+                end
+            end
+        end
+    end
+    give 1;
+end
+EOF
+printf 'alpha\nbeta\n<empty>\nnested\t"q"\\r\r\nXX\n...\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Determinism on text/void program.
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/tv_a"
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/tv_b"
+cmp "$tmp/tv_a" "$tmp/tv_b"
+count=$((count+1))
+
+# UTF-8 multi-byte byte sequences preserved verbatim through literals, params, returns, ==, stdout.write.
+printf 'unit utf8_demo;\naccess stdout.write;\nroutine echo_t(s of text) returns text give s; end\nroutine put_t(s of text) returns void stdout.write(s); end\nentry main returns i32\n  bind u1 of text = "caf\303\251 \316\273 \344\270\255\\n";\n  bind u2 of text = echo_t("caf\303\251 \316\273 \344\270\255\\n");\n  when u1 == u2 then\n    when u1 != "caf\303\251 \316\273 \344\270\254\\n" then\n      put_t(u2);\n      give 0;\n    end\n  end\n  give 1;\nend\n' > "$tmp/src.dilo"
+printf 'caf\303\251 \316\273 \344\270\255\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Long text literal (20,000 bytes) written twice via binding without truncation or corruption.
+{
+    printf 'unit long_txt;\naccess stdout.write;\nentry main returns i32\n  bind s of text = "'
+    i=0
+    while [ "$i" -lt 2000 ]; do
+        printf '0123456789'
+        i=$((i+1))
+    done
+    printf '";\n  stdout.write(s);\n  stdout.write(s);\n  give 0;\nend\n'
+} > "$tmp/src.dilo"
+{
+    i=0
+    while [ "$i" -lt 4000 ]; do
+        printf '0123456789'
+        i=$((i+1))
+    done
+} > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Mixed i32/i64/bool/text 8-argument routine + caller-local non-overlap + branch-local text return.
+cat > "$tmp/src.dilo" <<'EOF'
+unit mix_text_abi;
+access stdout.write;
+routine pick_branch_text(b of bool) returns text
+    when b then
+        bind local_t of text = "branch_yes\n";
+        give local_t;
+    otherwise
+        bind local_t of text = "branch_no\n";
+        give local_t;
+    end
+end
+routine mix_all(a of i32, s1 of text, b of i64, flag of bool, s2 of text, c of i32, d of i64, s3 of text) returns bool
+    when flag then
+        stdout.write(s1);
+        stdout.write(s2);
+        stdout.write(s3);
+    end
+    when a + c == 30 then
+        when b + d == 15000000000 then
+            give s1 != s2;
+        end
+    end
+    give false;
+end
+entry main returns i32
+    bind k_i32 of i32 = 777;
+    bind k_t1 of text = "one|";
+    bind k_i64 of i64 = 5000000000;
+    vary k_b of bool = true;
+    vary k_t2 of text = "two|";
+    when k_b then
+        k_t2 = "TWO|";
+    end
+    bind r of bool = mix_all(10, k_t1, k_i64, k_b, k_t2, 20, 10000000000, pick_branch_text(true));
+    when r then
+        when k_i32 == 777 then
+            when k_i64 == 5000000000 then
+                when k_b == true then
+                    when k_t1 == "one|" then
+                        when k_t2 == "TWO|" then
+                            stdout.write(pick_branch_text(false));
+                            give 0;
+                        end
+                    end
+                end
+            end
+        end
+    end
+    give 1;
+end
+EOF
+printf 'one|TWO|branch_yes\nbranch_no\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Dynamic stdout.write(var) write error exits 1.
+printf 'unit dyn_werr;\naccess stdout.write;\nentry main returns i32 bind s of text = "hi"; stdout.write(s); give 0; end\n' > "$tmp/src.dilo"
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/dw"
+chmod +x "$tmp/dw"
+rc=0
+run_bin "$tmp/dw" 1</dev/null || rc=$?
+[ "$rc" -eq 1 ]
+count=$((count+1))
+
+# Stack-frame byte limit: 32 live text vars (512 B) passes; 33 (528 B) fails.
+{
+    printf 'unit t32;\naccess stdout.write;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 32 ]; do
+        printf '  bind s%d of text = "v%d";\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf '  stdout.write(s0); stdout.write(s31);\n  when s0 == "v0" then when s31 == "v31" then give 0; end end\n  give 1;\nend\n'
+} > "$tmp/src.dilo"
+printf 'v0v31' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+{
+    printf 'unit t33;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 33 ]; do
+        printf '  bind s%d of text = "x";\n' "$i"
+        i=$((i+1))
+    done
+    printf '  give 0;\nend\n'
+} > "$tmp/src.dilo"
+expect_err 2 'local stack frame overflow'
+
+# Mixed frame limit: 1 i32 + 31 text (504 B) passes; 1 i32 + 32 text (520 B) fails.
+{
+    printf 'unit m504;\nentry main returns i32\n  bind n of i32 = 9;\n'
+    i=0
+    while [ "$i" -lt 31 ]; do
+        printf '  bind s%d of text = "x";\n' "$i"
+        i=$((i+1))
+    done
+    printf '  when s30 == "x" then give n; end\n  give 1;\nend\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 9 "$tmp/expected"
+
+{
+    printf 'unit m520;\nentry main returns i32\n  bind n of i32 = 9;\n'
+    i=0
+    while [ "$i" -lt 32 ]; do
+        printf '  bind s%d of text = "x";\n' "$i"
+        i=$((i+1))
+    done
+    printf '  give n;\nend\n'
+} > "$tmp/src.dilo"
+expect_err 2 'local stack frame overflow'
+
+# Sequential branch frame-slot reuse for text bindings.
+{
+    printf 'unit t_reuse;\naccess stdout.write;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 31 ]; do
+        printf '  bind s%d of text = "k";\n' "$i"
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 8 ]; do
+        printf '  when true then bind tmp of text = "t%d"; end\n' "$i"
+        i=$((i+1))
+    done
+    printf '  when true then bind last of text = "ok"; stdout.write(last); give 0; end\n  give 1;\nend\n'
+} > "$tmp/src.dilo"
+printf 'ok' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Negative void, text, scope, access, and type checks (exit 2, stderr, 0 stdout bytes).
+printf 'unit v_bind;\nroutine v() returns void give; end\nentry main returns i32 bind x of i32 = v(); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void call cannot be used as an expression'
+printf 'unit v_give;\nroutine v() returns void give; end\nentry main returns i32 give v(); end\n' > "$tmp/src.dilo"
+expect_err 2 'void call cannot be used as an expression'
+printf 'unit v_write;\naccess stdout.write;\nroutine v() returns void give; end\nentry main returns i32 stdout.write(v()); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void call cannot be used as an expression'
+printf 'unit v_cond;\nroutine v() returns void give; end\nentry main returns i32 when v() then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'void call cannot be used as an expression'
+printf 'unit v_arg;\nroutine v() returns void give; end\nroutine f(x of i32) returns i32 give x; end\nentry main returns i32 give f(v()); end\n' > "$tmp/src.dilo"
+expect_err 2 'void call cannot be used as an expression'
+printf 'unit v_ret_val;\nroutine v() returns void give 1; end\nentry main returns i32 v(); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void routine cannot return a value'
+printf 'unit v_ret_str;\nroutine v() returns void give "x"; end\nentry main returns i32 v(); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void routine cannot return a value'
+printf 'unit bare_entry;\nentry main returns i32 give; end\n' > "$tmp/src.dilo"
+expect_err 2 'non-void routine must return a value'
+printf 'unit bare_i64;\nroutine f() returns i64 give; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'non-void routine must return a value'
+printf 'unit bare_text;\nroutine f() returns text give; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'non-void routine must return a value'
+printf 'unit void_local;\nentry main returns i32 bind x of void = 0; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void cannot be used as variable or parameter type'
+printf 'unit void_param;\nroutine f(x of void) returns void give; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'void cannot be used as variable or parameter type'
+printf 'unit void_no_acc;\nroutine v() returns void stdout.write("hi"); end\nentry main returns i32 v(); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdout.write'
+printf 'unit txt_no_acc;\nroutine f() returns text stdout.write("hi"); give "x"; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdout.write'
+printf 'unit t_immut;\nentry main returns i32 bind s of text = "a"; s = "b"; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot assign to immutable binding'
+printf 'unit t_mut_p;\nroutine f(s of text) returns void s = "b"; end\nentry main returns i32 f("a"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot assign to immutable binding'
+printf 'unit t_shadow;\nroutine f(s of text) returns text bind s of text = "b"; give s; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate variable declaration'
+printf 'unit t_scope;\nentry main returns i32 when false then bind s of text = "a"; end when s == "a" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+printf 'unit t_sib;\naccess stdout.write;\nentry main returns i32 when false then bind s of text = "a"; otherwise stdout.write(s); end give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+printf 'unit t_add;\nentry main returns i32 bind s of text = "a" + "b"; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected integer'
+printf 'unit t_lt;\nentry main returns i32 when "a" < "b" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected integer'
+printf 'unit t_neg;\nentry main returns i32 bind s of text = -"a"; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected integer'
+printf 'unit t_not;\nentry main returns i32 when not "a" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+printf 'unit t_cond;\nentry main returns i32 when "a" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+printf 'unit t_eq_int;\nentry main returns i32 when "a" == 1 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit int_eq_t;\nentry main returns i32 when 1 == "a" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit t_eq_bool;\nentry main returns i32 when "a" == true then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit t_chain;\nentry main returns i32 when "a" == "b" == "c" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit t_from_int;\nentry main returns i32 bind s of text = 1; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected text'
+printf 'unit int_from_t;\nentry main returns i32 bind x of i32 = "a"; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit t_from_bool;\nentry main returns i32 bind s of text = true; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit w_int;\naccess stdout.write;\nentry main returns i32 stdout.write(42); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected text'
+printf 'unit w_bool;\naccess stdout.write;\nentry main returns i32 stdout.write(true); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit w_multi;\naccess stdout.write;\nentry main returns i32 stdout.write("a", "b"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ')'"
+printf 'unit t_arg_bad;\nroutine f(s of text) returns void stdout.write(s); end\nentry main returns i32 f(1); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit i_arg_bad;\nroutine f(x of i64) returns i64 give x; end\nentry main returns i32 when f("a") == 1 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+
 # Compiler I/O errors exit 1.
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
@@ -1195,5 +1519,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 151 ]
-printf '%s/151 checks passed\n' "$count"
+[ "$count" -eq 201 ]
+printf '%s/201 checks passed\n' "$count"
