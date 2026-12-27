@@ -1,0 +1,153 @@
+unit elf_gen_demo;
+access stdin.read;
+access stdout.write;
+
+routine push_zeros(buf of bytes, count of i64) returns void
+    vary i of i64 = 0;
+    while i < count do
+        bytes.push_u8(buf, 0);
+        i = i + 1;
+    end
+end
+
+// Emits a minimal 176-byte ELF64 header template (PT_LOAD r-x at 0x400000,
+// entry 0x4000b0, PT_GNU_STACK rw-). p_filesz (96) and p_memsz (104) are
+// zero placeholders patched once code and message sizes are known.
+routine emit_ehdr_template(buf of bytes) returns void
+    // e_ident: 7f 'E' 'L' 'F', ELFCLASS64, ELFDATA2LSB, EV_CURRENT, padding
+    bytes.push_u8(buf, 127);
+    bytes.push_u8(buf, 69);
+    bytes.push_u8(buf, 76);
+    bytes.push_u8(buf, 70);
+    bytes.push_u8(buf, 2);
+    bytes.push_u8(buf, 1);
+    bytes.push_u8(buf, 1);
+    push_zeros(buf, 9);
+    // e_type=ET_EXEC(2), e_machine=EM_X86_64(62), e_version=1
+    bytes.push_u32_le(buf, 4063234);
+    bytes.push_u32_le(buf, 1);
+    // e_entry = 0x4000b0 (4194480)
+    bytes.push_u32_le(buf, 4194480);
+    bytes.push_u32_le(buf, 0);
+    // e_phoff = 64
+    bytes.push_u32_le(buf, 64);
+    bytes.push_u32_le(buf, 0);
+    // e_shoff = 0, e_flags = 0
+    push_zeros(buf, 12);
+    // e_ehsize=64, e_phentsize=56 (56<<16 | 64 = 3670080), e_phnum=2, e_shentsize/e_shnum/e_shstrndx=0
+    bytes.push_u32_le(buf, 3670080);
+    bytes.push_u32_le(buf, 2);
+    push_zeros(buf, 4);
+    // PHDR 0 (offset 64): PT_LOAD=1, PF_R|PF_X=5, p_offset=0
+    bytes.push_u32_le(buf, 1);
+    bytes.push_u32_le(buf, 5);
+    push_zeros(buf, 8);
+    // p_vaddr = p_paddr = 0x400000 (4194304)
+    bytes.push_u32_le(buf, 4194304);
+    bytes.push_u32_le(buf, 0);
+    bytes.push_u32_le(buf, 4194304);
+    bytes.push_u32_le(buf, 0);
+    // p_filesz (96) and p_memsz (104) placeholders
+    push_zeros(buf, 16);
+    // p_align = 0x1000 (4096)
+    bytes.push_u32_le(buf, 4096);
+    bytes.push_u32_le(buf, 0);
+    // PHDR 1 (offset 120): PT_GNU_STACK=0x6474e551 (1685382481), PF_R|PF_W=6
+    bytes.push_u32_le(buf, 1685382481);
+    bytes.push_u32_le(buf, 6);
+    push_zeros(buf, 40);
+    // p_align = 16
+    bytes.push_u32_le(buf, 16);
+    bytes.push_u32_le(buf, 0);
+end
+
+routine emit_write_loop(buf of bytes) returns void
+    // mov eax,1; mov edi,1; syscall
+    bytes.push_u8(buf, 184);
+    bytes.push_u32_le(buf, 1);
+    bytes.push_u8(buf, 191);
+    bytes.push_u32_le(buf, 1);
+    bytes.push_u8(buf, 15);
+    bytes.push_u8(buf, 5);
+    // cmp rax,-4; je -18 (EINTR retry)
+    bytes.push_u8(buf, 72);
+    bytes.push_u8(buf, 131);
+    bytes.push_u8(buf, 248);
+    bytes.push_u8(buf, 252);
+    bytes.push_u8(buf, 116);
+    bytes.push_u8(buf, 238);
+    // test rax,rax; jle +10 (write error)
+    bytes.push_u8(buf, 72);
+    bytes.push_u8(buf, 133);
+    bytes.push_u8(buf, 192);
+    bytes.push_u8(buf, 126);
+    bytes.push_u8(buf, 10);
+    // add rsi,rax; sub rdx,rax; jne -31
+    bytes.push_u8(buf, 72);
+    bytes.push_u8(buf, 1);
+    bytes.push_u8(buf, 198);
+    bytes.push_u8(buf, 72);
+    bytes.push_u8(buf, 41);
+    bytes.push_u8(buf, 194);
+    bytes.push_u8(buf, 117);
+    bytes.push_u8(buf, 225);
+    // jmp +12 (over error exit)
+    bytes.push_u8(buf, 235);
+    bytes.push_u8(buf, 12);
+    // mov edi,1; mov eax,60; syscall
+    bytes.push_u8(buf, 191);
+    bytes.push_u32_le(buf, 1);
+    bytes.push_u8(buf, 184);
+    bytes.push_u32_le(buf, 60);
+    bytes.push_u8(buf, 15);
+    bytes.push_u8(buf, 5);
+end
+
+entry main returns i32
+    bind msg of text = stdin.read_all(65536);
+    bind msg_len of i64 = text.len(msg);
+    // 176 header + <= 69 code bytes + msg_len data bytes
+    bind buf of bytes = bytes.alloc(176 + 80 + msg_len);
+    emit_ehdr_template(buf);
+
+    vary rip_patch of i64 = 0;
+    vary len_patch of i64 = 0;
+    when msg_len > 0 then
+        // lea rsi, [rip + disp32]
+        bytes.push_u8(buf, 72);
+        bytes.push_u8(buf, 141);
+        bytes.push_u8(buf, 53);
+        rip_patch = bytes.len(buf);
+        bytes.push_u32_le(buf, 0);
+        // mov edx, msg_len
+        bytes.push_u8(buf, 186);
+        len_patch = bytes.len(buf);
+        bytes.push_u32_le(buf, 0);
+        emit_write_loop(buf);
+    end
+
+    // mov edi,0; mov eax,60; syscall
+    bytes.push_u8(buf, 191);
+    bytes.push_u32_le(buf, 0);
+    bytes.push_u8(buf, 184);
+    bytes.push_u32_le(buf, 60);
+    bytes.push_u8(buf, 15);
+    bytes.push_u8(buf, 5);
+
+    bind msg_off of i64 = bytes.len(buf);
+    bytes.push_slice(buf, msg);
+    bind total_size of i64 = bytes.len(buf);
+
+    // Patch ELF segment sizes and RIP-relative message address/length.
+    bytes.patch_u32_le(buf, 96, total_size);
+    bytes.patch_u32_le(buf, 104, total_size);
+    when msg_len > 0 then
+        bind disp of i64 = msg_off - (rip_patch + 4);
+        bytes.patch_u32_le(buf, rip_patch, disp);
+        bytes.patch_u32_le(buf, len_patch, msg_len);
+    end
+
+    bind elf of text = bytes.freeze(buf);
+    stdout.write(elf);
+    give 0;
+end

@@ -1860,6 +1860,258 @@ run_bin "$tmp/lex_a" < "$tmp/long_lex_in" > "$tmp/lo" 2> "$tmp/le"
 [ "$(tail -n 1 "$tmp/lo")" = 'INT 2' ]
 count=$((count+1))
 
+# 15. Bounded native bytes buffers, aliasing, irreversible freeze, binary output, and elf_gen_demo.dilo.
+
+# All 256 byte values written via push_u8, checked via byte_at, frozen, and emitted intact via stdout.write.
+cat > "$tmp/src.dilo" <<'EOF'
+unit bytes_256;
+access stdout.write;
+entry main returns i32
+    bind b of bytes = bytes.alloc(256);
+    vary i of i32 = 0;
+    while i < 256 do
+        bytes.push_u8(b, i);
+        i = i + 1;
+    end
+    when bytes.len(b) != 256 then give 9; end
+    when bytes.cap(b) != 256 then give 10; end
+    vary j of i64 = 0;
+    while j < 256 do
+        when bytes.byte_at(b, j) != 0 then
+            when j == 0 then give 11; end
+        end
+        when j == 255 then
+            when bytes.byte_at(b, j) != 255 then give 12; end
+        end
+        j = j + 1;
+    end
+    bind out of text = bytes.freeze(b);
+    when text.len(out) != 256 then give 13; end
+    stdout.write(out);
+    give 0;
+end
+EOF
+: > "$tmp/all256"
+i=0
+while [ "$i" -lt 256 ]; do
+    oct=$(printf '%03o' "$i")
+    printf "\\$oct" >> "$tmp/all256"
+    i=$((i+1))
+done
+compile_and_run 0 "$tmp/all256"
+
+# Little-endian push_u32_le/patch_u32_le (incl. u32 max 0xffffffff), alias sharing, recursion, mixed params,
+# frozen view lifetime across subsequent calls & allocations, and idempotent freeze.
+cat > "$tmp/src.dilo" <<'EOF'
+unit bytes_abi;
+access stdout.write;
+routine fill_rec(b of bytes, n of i32) returns void
+    when n <= 0 then give; end
+    bytes.push_u8(b, 64 + n);
+    fill_rec(b, n - 1);
+end
+routine mix_and_freeze(tag of i32, b of bytes, pad of i64, flag of bool, suffix of text) returns text
+    when flag then
+        bytes.push_slice(b, suffix);
+    end
+    when tag + 1 == 2 then
+        when pad == 5000000000 then
+            give bytes.freeze(b);
+        end
+    end
+    give "";
+end
+entry main returns i32
+    bind b of bytes = bytes.alloc(32);
+    bind a of bytes = b;
+    bytes.push_u32_le(b, 305419896);
+    when bytes.byte_at(a, 0) != 120 then give 9; end
+    when bytes.byte_at(a, 1) != 86 then give 10; end
+    when bytes.byte_at(a, 2) != 52 then give 11; end
+    when bytes.byte_at(a, 3) != 18 then give 12; end
+    bytes.push_u32_le(a, 0);
+    bytes.patch_u32_le(b, 4, 4294967295);
+    when bytes.byte_at(b, 4) != 255 then give 13; end
+    when bytes.byte_at(b, 7) != 255 then give 14; end
+    bytes.patch_u32_le(a, 0, 1145258561);
+    fill_rec(a, 3);
+    bind view1 of text = mix_and_freeze(1, b, 5000000000, true, "!\n");
+    bind other of bytes = bytes.alloc(64);
+    bytes.push_slice(other, "NOISE");
+    bind view2 of text = bytes.freeze(a);
+    when view1 != view2 then give 15; end
+    when bytes.len(b) != 13 then give 16; end
+    stdout.write(text.slice(view1, 0, 4));
+    stdout.write(text.slice(view1, 8, 13));
+    give 0;
+end
+EOF
+printf 'ABCDCBA!\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Zero-capacity buffer valid ops and exact 4 MiB - 32B single allocation & cumulative budget.
+: > "$tmp/expected"
+cat > "$tmp/src.dilo" <<'EOF'
+unit bytes_zero;
+entry main returns i32
+    bind b of bytes = bytes.alloc(0);
+    when bytes.len(b) != 0 then give 9; end
+    when bytes.cap(b) != 0 then give 10; end
+    bytes.push_slice(b, "");
+    when bytes.freeze(b) != "" then give 11; end
+    give 0;
+end
+EOF
+compile_and_run 0 "$tmp/expected"
+
+printf 'unit b_max;\nentry main returns i32 bind b of bytes = bytes.alloc(4194272); when bytes.cap(b) == 4194272 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+compile_and_run 0 "$tmp/expected"
+printf 'unit b_over1;\nentry main returns i32 bind b of bytes = bytes.alloc(4194273); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit b_neg;\nentry main returns i32 bind b of bytes = bytes.alloc(-1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit b_huge;\nentry main returns i32 bind b of bytes = bytes.alloc(4194305); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+
+# Cumulative budget: 2 x (2097120 + 32B header) = 4,194,304 exact succeeds; one more alloc(0) exits 7.
+cat > "$tmp/src.dilo" <<'EOF'
+unit b_cum_ok;
+entry main returns i32
+    bind a of bytes = bytes.alloc(2097120);
+    bind b of bytes = bytes.alloc(2097120);
+    when bytes.cap(a) + bytes.cap(b) == 4194240 then give 0; end
+    give 1;
+end
+EOF
+compile_and_run 0 "$tmp/expected"
+cat > "$tmp/src.dilo" <<'EOF'
+unit b_cum_fail;
+entry main returns i32
+    bind a of bytes = bytes.alloc(2097120);
+    bind b of bytes = bytes.alloc(2097120);
+    bind c of bytes = bytes.alloc(0);
+    give 0;
+end
+EOF
+compile_and_run 7 "$tmp/expected"
+
+# Freeze irreversibility across aliases (all 4 mutators reject with exit 7, including empty push_slice).
+printf 'unit frz_u8;\nentry main returns i32 bind a of bytes = bytes.alloc(8); bind b of bytes = a; bind t of text = bytes.freeze(b); bytes.push_u8(a, 1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit frz_u32;\nentry main returns i32 bind a of bytes = bytes.alloc(8); bind b of bytes = a; bind t of text = bytes.freeze(a); bytes.push_u32_le(b, 1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit frz_sl;\nentry main returns i32 bind a of bytes = bytes.alloc(8); bind b of bytes = a; bind t of text = bytes.freeze(b); bytes.push_slice(a, ""); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit frz_pt;\nentry main returns i32 bind a of bytes = bytes.alloc(8); bytes.push_u32_le(a, 0); bind b of bytes = a; bind t of text = bytes.freeze(a); bytes.patch_u32_le(b, 0, 1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit frz_z;\nentry main returns i32 bind a of bytes = bytes.alloc(0); bind t of text = bytes.freeze(a); bytes.push_slice(a, ""); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+
+# Capacity and value range traps (exit 7) and bounds/patch offset traps (exit 5).
+printf 'unit cap_u8;\nentry main returns i32 bind b of bytes = bytes.alloc(0); bytes.push_u8(b, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit cap_u32;\nentry main returns i32 bind b of bytes = bytes.alloc(3); bytes.push_u32_le(b, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit cap_sl;\nentry main returns i32 bind b of bytes = bytes.alloc(2); bytes.push_slice(b, "abc"); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_u8_n;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u8(b, -1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_u8_p;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u8(b, 256); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_u32_n;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, -1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_u32_p;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 4294967296); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_pt_n;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 0); bytes.patch_u32_le(b, 0, -1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit val_pt_p;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 0); bytes.patch_u32_le(b, 0, 4294967296); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 7 "$tmp/expected"
+printf 'unit oob_ba_n;\nentry main returns i32 bind b of bytes = bytes.alloc(4); give bytes.byte_at(b, -1); end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+printf 'unit oob_ba_e;\nentry main returns i32 bind b of bytes = bytes.alloc(4); give bytes.byte_at(b, 0); end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+printf 'unit oob_pt_n;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 0); bytes.patch_u32_le(b, -1, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+printf 'unit oob_pt_3;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u8(b, 1); bytes.push_u8(b, 2); bytes.push_u8(b, 3); bytes.patch_u32_le(b, 0, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+printf 'unit oob_pt_1;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 0); bytes.patch_u32_le(b, 1, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+printf 'unit oob_pt_max;\nentry main returns i32 bind b of bytes = bytes.alloc(4); bytes.push_u32_le(b, 0); bytes.patch_u32_le(b, 9223372036854775807, 0); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 5 "$tmp/expected"
+
+# Compile-time rejections for bytes (exit 2, stderr, 0 stdout bytes).
+printf 'unit b_ret_e;\nentry main returns bytes give bytes.alloc(0); end\n' > "$tmp/src.dilo"
+expect_err 2 'entry must return i32'
+printf 'unit b_eq;\nentry main returns i32 bind a of bytes = bytes.alloc(0); bind b of bytes = bytes.alloc(0); when a == b then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit b_add;\nentry main returns i32 bind a of bytes = bytes.alloc(0); bind b of bytes = a + a; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected integer'
+printf 'unit b_lt;\nentry main returns i32 bind a of bytes = bytes.alloc(0); when a < a then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected integer'
+printf 'unit b_cond;\nentry main returns i32 bind a of bytes = bytes.alloc(0); when a then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+printf 'unit b_write;\naccess stdout.write;\nentry main returns i32 bind a of bytes = bytes.alloc(0); stdout.write(a); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected text'
+printf 'unit b_no_acc;\nentry main returns i32 bind a of bytes = bytes.alloc(0); stdout.write(bytes.freeze(a)); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdout.write'
+printf 'unit b_pu8_t;\nentry main returns i32 bind a of bytes = bytes.alloc(4); bind x of i64 = 1; bytes.push_u8(a, x); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit b_pu32_t;\nentry main returns i32 bind a of bytes = bytes.alloc(4); bind x of i32 = 1; bytes.push_u32_le(a, x); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit b_expr_stmt;\nentry main returns i32 bind a of bytes = bytes.alloc(4); bind x of i32 = bytes.push_u8(a, 1); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+printf 'unit b_stmt_expr;\nentry main returns i32 bytes.alloc(4); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+printf 'unit b_nope;\nentry main returns i32 bind a of bytes = bytes.alloc(4); bind x of i64 = bytes.nope(a); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+printf 'unit b_from_t;\nentry main returns i32 bind a of bytes = "hi"; give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+
+# Diloscript ELF generator demonstrator (bootstrap/dilocc0/elf_gen_demo.dilo): determinism + 4 messages.
+run_bin "$cc" < bootstrap/dilocc0/elf_gen_demo.dilo > "$tmp/eg_a"
+run_bin "$cc" < bootstrap/dilocc0/elf_gen_demo.dilo > "$tmp/eg_b"
+cmp "$tmp/eg_a" "$tmp/eg_b"
+chmod +x "$tmp/eg_a"
+count=$((count+1))
+
+printf 'Hello, ELF!\n' | run_bin "$tmp/eg_a" > "$tmp/g1"
+printf 'Hello, ELF!\n' | run_bin "$tmp/eg_a" > "$tmp/g2"
+cmp "$tmp/g1" "$tmp/g2"
+[ "$(head -c 4 "$tmp/g1" | od -An -tx1 | tr -d ' \n')" = '7f454c46' ]
+chmod +x "$tmp/g1"
+printf 'Hello, ELF!\n' > "$tmp/exp"
+run_bin "$tmp/g1" > "$tmp/out"
+cmp "$tmp/exp" "$tmp/out"
+count=$((count+1))
+
+: > "$tmp/exp"
+run_bin "$tmp/eg_a" < /dev/null > "$tmp/g0"
+chmod +x "$tmp/g0"
+[ "$(wc -c < "$tmp/g0")" -eq 188 ]
+run_bin "$tmp/g0" > "$tmp/out"
+cmp "$tmp/exp" "$tmp/out"
+count=$((count+1))
+
+printf 'caf\303\251\000end\n' > "$tmp/exp"
+run_bin "$tmp/eg_a" < "$tmp/exp" > "$tmp/gu"
+chmod +x "$tmp/gu"
+run_bin "$tmp/gu" > "$tmp/out"
+cmp "$tmp/exp" "$tmp/out"
+count=$((count+1))
+
+{
+    i=0
+    while [ "$i" -lt 500 ]; do
+        printf '0123456789'
+        i=$((i+1))
+    done
+} > "$tmp/exp"
+run_bin "$tmp/eg_a" < "$tmp/exp" > "$tmp/gl"
+chmod +x "$tmp/gl"
+run_bin "$tmp/gl" > "$tmp/out"
+cmp "$tmp/exp" "$tmp/out"
+count=$((count+1))
+
 # Compiler I/O errors exit 1.
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
@@ -1870,5 +2122,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 257 ]
-printf '%s/257 checks passed\n' "$count"
+[ "$count" -eq 304 ]
+printf '%s/304 checks passed\n' "$count"

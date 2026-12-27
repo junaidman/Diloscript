@@ -1,6 +1,6 @@
 # Source-processing design proposal
 
-Status: **partially implemented** — `while ... do ... end`, `text.len`, `text.byte_at`, `text.slice`, `access stdin.read;` (`stdin.read_all`), and `access stderr.write;` (`stderr.write`) are implemented in `dilocc0` (see [bootstrap/dilocc0/README.md](../bootstrap/dilocc0/README.md)). Owned mutable byte buffers (`bytes.*`) and full ownership/borrow checking remain **proposals awaiting review**.
+Status: **bootstrap primitives implemented** — `while ... do ... end`, `text.len`, `text.byte_at`, `text.slice`, `access stdin.read;` (`stdin.read_all`), `access stderr.write;` (`stderr.write`), and opaque bounded `bytes` buffers (`alloc`, `len`, `cap`, `byte_at`, `push_u8`, `push_u32_le`, `push_slice`, `patch_u32_le`, irreversible `freeze`) are implemented in `dilocc0` (see [bootstrap/dilocc0/README.md](../bootstrap/dilocc0/README.md)). General ownership, freeing/reusing buffers, and static borrow checking remain future work.
 
 This note defines the minimum reusable primitives needed to write a Diloscript lexer and parser in Diloscript, without compiler-specific magic intrinsics or unapproved grammar changes.
 

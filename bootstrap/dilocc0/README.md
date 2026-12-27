@@ -1,6 +1,6 @@
 # dilocc0
 
-`dilocc0` is the first Diloscript compiler stage: a 13,695-byte standalone
+`dilocc0` is the first Diloscript compiler stage: a 16,110-byte standalone
 Linux x86-64 executable written in `hex4` symbolic assembly and built
 through the committed bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` ->
 `hex2` -> `hex3` -> `hex4` -> `dilocc0`). It reads `.dilo` source from
@@ -12,12 +12,17 @@ self-hosted Diloscript compiler.
 
 ## Files
 
-- `dilocc0.hex4src`: compiler source in `hex4` syntax (205 named symbols,
-  71,057 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+- `dilocc0.hex4src`: compiler source in `hex4` syntax (233 named symbols,
+  81,893 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
 - `lex_demo.dilo`: small Diloscript lexer demonstrator (reads stdin,
   tokenizes whitespace, integer runs, identifiers and punctuation using
   `while`, `text.byte_at` and `text.slice`).
-- `test-dilocc0.sh`: 257 end-to-end shell checks (supports optional
+- `elf_gen_demo.dilo`: Diloscript ELF64 generator demonstrator (reads a
+  message from stdin, emits a minimal ELF64 header template and x86-64
+  write/exit code into a bounded `bytes` buffer, patches `p_filesz`,
+  `p_memsz`, RIP-relative `lea rsi` and message length, freezes the
+  buffer and writes the runnable binary to stdout).
+- `test-dilocc0.sh`: 304 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
@@ -64,7 +69,8 @@ Generated executables have a 232-byte ELF64 header with:
   RIP-relative `lea rax, [rip + disp32]`.
 - `PT_LOAD` (`rw-`, vaddr `0x600000`, `p_filesz=0`, `p_memsz=0x1000`):
   zero-initialized BSS holding the `stdin.read_all` arena base pointer
-  and bump offset (`[0x600000]`, `[0x600008]`).
+  and bump offset (`[0x600000]`, `[0x600008]`) and the `bytes` arena
+  base pointer and bump offset (`[0x600010]`, `[0x600018]`).
 - `PT_GNU_STACK` (`rw-`): non-executable stack.
 - No interpreter or dynamic libraries.
 
@@ -99,8 +105,9 @@ Supported program structure:
   `access stderr.write;`.
 - Zero or more `routine <ident>([<params>]) returns <type> <body> end`
   declarations before `entry` (max 64 routines, max 8 parameters each;
-  return types are `i32`, `i64`, `bool`, `text` and `void`; parameter and
-  local types are `i32`, `i64`, `bool` and `text`). Parameter names must
+  return types are `i32`, `i64`, `bool`, `text`, `bytes` and `void`;
+  parameter and local types are `i32`, `i64`, `bool`, `text` and
+  `bytes`). Parameter names must
   be unique within the routine and cannot be reassigned or redeclared as
   locals. Routine names cannot duplicate another routine or `entry`;
   calling `entry` as a routine is rejected.
@@ -116,10 +123,23 @@ Supported program structure:
     failure; empty `text` emits no syscall.
   - `<routine>(<args>);` (statement call; allowed for `void` and
     non-void routines, return value discarded).
-  - `bind <ident> of <type> = <expr>;` (immutable; `i32`, `i64`, `bool`
-    or `text`).
-  - `vary <ident> of <type> = <expr>;` (mutable; `i32`, `i64`, `bool` or
-    `text`).
+  - `bytes` mutating statement calls:
+    - `bytes.push_u8(buf, value_i32);` (rejects frozen, `value` outside
+      `0`..`255`, or full buffer with exit `7`).
+    - `bytes.push_u32_le(buf, value_i64);` (rejects frozen, `value`
+      outside `0`..`4294967295`, or `< 4` bytes free with exit `7`).
+    - `bytes.push_slice(buf, src_text);` (checks frozen even when
+      `src_text` is empty; rejects frozen or insufficient capacity with
+      exit `7`).
+    - `bytes.patch_u32_le(buf, offset_i64, value_i64);` (checks frozen
+      and `value` outside `0`..`4294967295` with exit `7`; checks
+      `offset < 0`, `len < 4`, or `offset > len - 4` with exit `5`).
+    - All checks run before any byte write or length update; these calls
+      are rejected in expression position.
+  - `bind <ident> of <type> = <expr>;` (immutable; `i32`, `i64`, `bool`,
+    `text` or `bytes`).
+  - `vary <ident> of <type> = <expr>;` (mutable; `i32`, `i64`, `bool`,
+    `text` or `bytes`).
   - `<ident> = <expr>;` (requires declared `vary` binding of matching
     type; no implicit conversions).
   - `when <bool_expr> then <body> [otherwise <body>] end`.
@@ -184,9 +204,29 @@ Supported program structure:
       `(0, 0)` when empty. Backing memory is never freed or overwritten,
       so all `text` views and slices remain valid for the process
       lifetime and repeated reads cannot allocate beyond 1 MiB total.
-      Exits `6` if `max_bytes < 0`, `max_bytes > 1048576`, or input
-      exceeds `max_bytes` or remaining arena budget; exits `1` on
-      `mmap`/`read` error.
+    - `bytes.alloc(cap_i64)` -> opaque `bytes` handle. Lazily maps a
+      single fixed 4,194,304-byte (4 MiB) zero-initialized anonymous
+      `mmap` arena tracked in BSS at `0x600010` (`[0x600010]=base`,
+      `[0x600018]=used`). Each allocation reserves a 32-byte header
+      (`+0 data_ptr`, `+8 len`, `+16 cap`, `+24 frozen`) plus
+      `align8(cap)` bytes (so max single `cap` is `4,194,272`, and
+      `alloc(0)` still charges 32 bytes against the 4 MiB budget). Exits
+      `7` on `cap < 0` or budget exhaustion, `1` on `mmap` failure.
+      Copying a `bytes` handle (binding, assignment, parameter, return)
+      copies the handle so all copies alias the same shared header and
+      backing storage.
+    - `bytes.len(buf)` / `bytes.cap(buf)` -> `i64`.
+    - `bytes.byte_at(buf, index_i64)` -> `i32` in `0`..`255` (exits `5`
+      if `index < 0` or `index >= len`).
+    - `bytes.freeze(buf)` -> immutable `text`. Irreversibly sets
+      `header.frozen = 1`, so every alias rejects subsequent mutations
+      with exit `7`. Returns `(0, 0)` when `len == 0` or
+      `(data_ptr, len)` otherwise. Idempotent on already-frozen buffers.
+      Backing storage lives for the process lifetime and is never reused
+      or freed.
+    - `bytes` rejects `==`, `!=`, `<`, `<=`, `>`, `>=`, arithmetic,
+      unary `-`, `not`, `when`, direct `stdout.write`/`stderr.write`
+      (freeze first), and implicit conversions.
   - Parentheses `(<expr>)`.
   - Unary `-` (`i32` or `i64`) and `not` (`bool`).
   - Binary `*`, `/`, `%`, `+`, `-` (`i32` or `i64`, standard precedence,
@@ -279,6 +319,9 @@ and each `when`/`otherwise` branch:
   - Runtime `stdin.read_all` capacity/limit failures exit `6` (negative
     `max_bytes`, `max_bytes > 1048576`, or input exceeding `max_bytes`
     or remaining 1 MiB arena budget). I/O errors exit `1`.
+  - Runtime `bytes` allocation, capacity, frozen-mutation and value-range
+    failures exit `7`; `bytes.byte_at` and `bytes.patch_u32_le` offset
+    bounds failures exit `5`.
 
 ## Build and test
 
@@ -303,10 +346,11 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-caccdae3281cad7ef644b4f18cecb71221880d85cfef483aa6f82b84e506009b  dilocc0
+7b0577c3706a0af90bb9c5bdf0663e41d2b85cefde3d0dcc91b8c5f712b166c4  dilocc0
 c1730f198707b95ccd4fc9292ed37ead4ec51f76684d9d2caefffd949cadf9d9  hello (from examples/hello.dilo)
 9de2827967a882ebd54cc02c2a9718b34169dc71c610db0aa0b5458a0ded6f92  square (from examples/square.dilo)
 b6d45de6c6d78a9b379ba74fb24350524c38ca5b0b8c7206af0ed52b120cd0b5  lex_demo (from bootstrap/dilocc0/lex_demo.dilo)
+f742d08ffa60ebadac689d45586e05ff5f9a71009652a5086a59706872c557ce  elf_gen_demo (from bootstrap/dilocc0/elf_gen_demo.dilo)
 ```
 
 No Rust, C, Python, LLVM, external assembler, linker or interpreter is
@@ -328,43 +372,39 @@ and disassembled machine code.
 - Supported types are `i32`, `i64`, `bool`, immutable `text` (literals,
   `stdin.read_all`, `text.len`/`text.byte_at`/`text.slice`, bindings,
   reassignment, parameters, returns, `==`/`!=`, `stdout.write` and
-  `stderr.write`), and `void` (routine return only). Unsigned integers,
-  other widths, generics, collections, UTF-8 validation, string
-  concatenation, mutable byte buffers, filesystem/network access,
-  ownership/borrowing checks, `Secret<T>` tracking, libraries, `break`,
-  `continue`, and logical `and`/`or` are not implemented.
-- Lifetime note: there is no general borrow checker yet. Views produced
-  by string literals and `stdin.read_all` (and slices derived from them)
-  are memory-safe only because both backing regions are immutable and
-  process-lifetime (`r-x` segment or 1 MiB bump-allocated `mmap` arena).
-  Adding mutable byte buffers will require either a static
-  freeze-before-borrow rule or full borrow checking.
-- Note that `stdin.read_all` reads through EOF on the calling file
-  descriptor; on a regular file or pipe the first call hits EOF and
-  subsequent calls return `""`, while on a non-sticky source cumulative
-  reads across all calls are capped at 1 MiB. Also `emit_text_lit` emits
-  each non-empty literal occurrence into the 65,536-byte data buffer
-  separately (no literal deduplication), and source input is capped at
-  65,536 bytes.
+  `stderr.write`), opaque handle `bytes` (`alloc`, `len`, `cap`,
+  `byte_at`, `push_u8`, `push_u32_le`, `push_slice`, `patch_u32_le`,
+  `freeze`), and `void` (routine return only). Unsigned integers, other
+  widths, generics, collections, UTF-8 validation, string concatenation,
+  filesystem/network access, general ownership/borrowing checks,
+  `Secret<T>` tracking, libraries, `break`, `continue`, and logical
+  `and`/`or` are not implemented.
+- Lifetime note: this is not a general ownership system or borrow
+  checker. `bytes` uses a single process-lifetime bump-allocated 4 MiB
+  `mmap` arena with shared handle aliasing and irreversible runtime
+  freezing (`frozen = 1`), and `stdin.read_all` uses a separate 1 MiB
+  process-lifetime arena. Freed/reusable buffers and static borrow
+  analysis remain future work.
 - Unresolved language-design decisions remain conservative/provisional:
   shadowing of an enclosing variable or parameter name is rejected;
   runtime `+`/`-`/`*`/unary `-` wrap; runtime `/` and `%` exit `3` on
-  zero divisor and `4` on `MIN / -1` or `MIN % -1`; `text.byte_at` and
-  `text.slice` exit `5` on out-of-bounds; `stdin.read_all` exits `6` on
-  limit/budget violation; untyped literals on the LHS of comparisons
-  default to `i32` if in range, so `100 == counter_i64` fails while
-  `counter_i64 == 100` succeeds.
+  zero divisor and `4` on `MIN / -1` or `MIN % -1`; `text.byte_at`,
+  `text.slice`, `bytes.byte_at` and `bytes.patch_u32_le` offset errors
+  exit `5`; `stdin.read_all` limit/budget errors exit `6`; `bytes`
+  allocation/capacity/freeze/value-range errors exit `7`; untyped
+  literals on the LHS of comparisons default to `i32` if in range, so
+  `100 == counter_i64` fails while `counter_i64 == 100` succeeds.
 - Caps: 64 routines, 8 parameters per routine, 1,024 call relocations,
   64 simultaneously live variable entries and 512 bytes of local frame
   storage per invocation, 48-byte identifiers, 4,094 source tokens,
   65,536-byte input/string pool/data buffer, 131,072-byte code buffer,
-  1,048,576-byte total `stdin.read_all` arena, 64 shared nesting levels
-  for blocks, loops, calls and expressions, and 1,024 text-literal
-  relocations.
+  1,048,576-byte total `stdin.read_all` arena, 4,194,304-byte total
+  `bytes` arena (32-byte header + `align8(cap)` per buffer), 64 shared
+  nesting levels for blocks, loops, calls and expressions, and 1,024
+  text-literal relocations.
 - Each routine invocation allocates a fixed 512-byte local frame even if
   fewer locals are declared (so very deep recursion consumes ~528 bytes
   plus argument slots per frame).
-- Next required work: design and implement safe bounded mutable byte
-  buffers (`bytes.*`) and freeze/ownership rules from
-  [docs/source-processing.md](../../docs/source-processing.md) before
-  building a self-hosted Diloscript lexer and ELF emitter.
+- Next required work: begin writing the first Diloscript compiler
+  frontend and x86-64 ELF backend using `while`, `text.*`, `stdin.read_all`,
+  `bytes.*`, `stdout.write` and `stderr.write`.
