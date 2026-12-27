@@ -263,7 +263,7 @@ printf 'unit partial_else;\nentry main returns i32 when 1 == 1 then give 0; othe
 expect_err 2 'missing give statement'
 
 printf 'unit no_entry;\n' > "$tmp/src.dilo"
-expect_err 2 "expected 'entry'"
+expect_err 2 'missing entry point'
 
 printf 'unit bad_end;\nentry main returns i32 give 0;\n' > "$tmp/src.dilo"
 expect_err 2 'unexpected or unsupported statement'
@@ -315,7 +315,7 @@ compile_and_run 0 "$tmp/expected"
 # Existing unsupported repository examples must fail cleanly with clear diagnostics.
 for ex in examples/square.dilo examples/filter.dilo examples/reject-network.dilo examples/reject-secret.dilo; do
     cp "$ex" "$tmp/src.dilo"
-    expect_err 2 'routines are not supported yet'
+    expect_err 2 'unsupported type'
 done
 
 # Input size boundary: > 65,536 bytes rejected.
@@ -530,6 +530,244 @@ compile_and_run 17 "$tmp/expected"
 } > "$tmp/src.dilo"
 expect_err 2 'expression or block nesting too deep'
 
+# 11. Native routines, typed parameters, forward calls, recursion and ABI checks.
+cat > "$tmp/src.dilo" <<'EOF'
+unit square_i32;
+access stdout.write;
+routine square(n of i32) returns i32
+    bind r of i32 = n * n;
+    give r;
+end
+entry main returns i32
+    vary c of i32 = 10;
+    c = square(c);
+    when c == 100 then
+        stdout.write("square(10)=100\n");
+        give 0;
+    otherwise
+        give 1;
+    end
+end
+EOF
+printf 'square(10)=100\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Forward and mutual recursion.
+cat > "$tmp/src.dilo" <<'EOF'
+unit mutual;
+access stdout.write;
+routine is_even(n of i32) returns i32
+    when n == 0 then give 1; otherwise give is_odd(n - 1); end
+end
+routine is_odd(n of i32) returns i32
+    when n == 0 then give 0; otherwise give is_even(n - 1); end
+end
+entry main returns i32
+    when is_even(12) == 1 then
+        when is_odd(13) == 1 then
+            when is_even(7) == 0 then
+                stdout.write("mutual=ok\n");
+                give 0;
+            end
+        end
+    end
+    give 1;
+end
+EOF
+printf 'mutual=ok\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Recursive factorial (fact(5)=120, fact(10)=3628800).
+cat > "$tmp/src.dilo" <<'EOF'
+unit factorial_demo;
+access stdout.write;
+routine fact(n of i32) returns i32
+    when n <= 1 then give 1; otherwise give n * fact(n - 1); end
+end
+entry main returns i32
+    when fact(5) == 120 then
+        when fact(10) == 3628800 then
+            stdout.write("fact(5)=120 fact(10)=3628800\n");
+            give 0;
+        end
+    end
+    give 1;
+end
+EOF
+printf 'fact(5)=120 fact(10)=3628800\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Recursive Fibonacci (fib(10)=55, fib(15)=610).
+cat > "$tmp/src.dilo" <<'EOF'
+unit fib_demo;
+access stdout.write;
+routine fib(n of i32) returns i32
+    when n <= 1 then give n; otherwise give fib(n - 1) + fib(n - 2); end
+end
+entry main returns i32
+    when fib(10) == 55 then
+        when fib(15) == 610 then
+            stdout.write("fib(10)=55 fib(15)=610\n");
+            give 0;
+        end
+    end
+    give 1;
+end
+EOF
+printf 'fib(10)=55 fib(15)=610\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Combined: statement call, expr calls, 0/1/3/8 args, nested args, arg order, caller-local isolation,
+# recursive stdout.write inside routine, mutable locals across calls.
+cat > "$tmp/src.dilo" <<'EOF'
+unit combo;
+access stdout.write;
+routine announce(tag of i32) returns i32
+    vary x of i32 = tag * 10;
+    when tag == 1 then stdout.write("one "); otherwise stdout.write("two "); end
+    give x;
+end
+routine order(a of i32, b of i32, c of i32) returns i32
+    give (a - b) * 3 - c;
+end
+routine eight(a of i32, b of i32, c of i32, d of i32, e of i32, f of i32, g of i32, h of i32) returns i32
+    give a*1 + b*2 + c*3 + d*4 + e*5 + f*6 + g*7 + h*8;
+end
+routine zero() returns i32
+    give 7;
+end
+routine stars(n of i32) returns i32
+    when n <= 0 then
+        give 0;
+    otherwise
+        stdout.write("*");
+        give stars(n - 1) + 1;
+    end
+end
+routine clobber(x of i32) returns i32
+    vary local of i32 = 999;
+    local = local + x;
+    give local;
+end
+entry main returns i32
+    vary saved of i32 = 100;
+    vary local of i32 = 12;
+    announce(1);
+    bind t of i32 = announce(2);
+    bind v of i32 = order(10, 3, zero()) + eight(1, 1, 1, 1, 1, 1, 1, 1);
+    bind c of i32 = clobber(1);
+    saved = saved + t + order(eight(0,0,0,0,0,0,0,1), 2, 1);
+    bind s of i32 = stars(4);
+    when v == 50 then
+        when saved == 137 then
+            when local == 12 then
+                when c == 1000 then
+                    when s == 4 then
+                        stdout.write(" ok\n");
+                        give 0;
+                    end
+                end
+            end
+        end
+    end
+    give 1;
+end
+EOF
+printf 'one two **** ok\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Determinism check on routine program.
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/combo_a"
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/combo_b"
+cmp "$tmp/combo_a" "$tmp/combo_b"
+count=$((count+1))
+
+# Routine-local binding ends at branch end even inside a routine.
+printf 'unit rs;\nroutine f(a of i32) returns i32\n  when false then bind x of i32 = 1; end\n  give x;\nend\nentry main returns i32 give f(0); end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+
+# Routine-table capacity: 64 routines accepted, 65th rejected.
+{
+    printf 'unit r64;\n'
+    i=0
+    while [ "$i" -lt 64 ]; do
+        printf 'routine r%d() returns i32 give %d; end\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf 'entry main returns i32 give r0() + r63(); end\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 63 "$tmp/expected"
+
+{
+    printf 'unit r65;\n'
+    i=0
+    while [ "$i" -lt 65 ]; do
+        printf 'routine r%d() returns i32 give %d; end\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf 'entry main returns i32 give 0; end\n'
+} > "$tmp/src.dilo"
+expect_err 2 'too many routines'
+
+# Negative routine checks: missing entry, duplicates, param errors, call errors, access, missing give, order.
+printf 'unit no_entry;\nroutine f() returns i32 give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'missing entry point'
+
+printf 'unit dup_rtn;\nroutine f() returns i32 give 1; end\nroutine f() returns i32 give 2; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate routine declaration'
+
+printf 'unit entry_conflict;\nroutine main() returns i32 give 1; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'entry name conflicts with routine'
+
+printf 'unit call_entry;\nentry main returns i32 give main(); end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot call entry point as routine'
+
+printf 'unit call_undef;\nentry main returns i32 give nope(1); end\n' > "$tmp/src.dilo"
+expect_err 2 'unknown routine'
+
+printf 'unit argc_low;\nroutine f(a of i32, b of i32) returns i32 give a + b; end\nentry main returns i32 give f(1); end\n' > "$tmp/src.dilo"
+expect_err 2 'wrong argument count'
+
+printf 'unit argc_high;\nroutine f(a of i32) returns i32 give a; end\nentry main returns i32 give f(1, 2); end\n' > "$tmp/src.dilo"
+expect_err 2 'wrong argument count'
+
+printf 'unit argc_zero;\nroutine f() returns i32 give 1; end\nentry main returns i32 give f(1); end\n' > "$tmp/src.dilo"
+expect_err 2 'wrong argument count'
+
+printf 'unit arg_type;\nroutine f(a of i32) returns i32 give a; end\nentry main returns i32 give f(true); end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected i32'
+
+printf 'unit dup_param;\nroutine f(a of i32, a of i32) returns i32 give a; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate parameter name'
+
+printf 'unit mut_param;\nroutine f(a of i32) returns i32 a = 2; give a; end\nentry main returns i32 give f(1); end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot assign to immutable binding'
+
+printf 'unit shadow_param;\nroutine f(a of i32) returns i32 bind a of i32 = 2; give a; end\nentry main returns i32 give f(1); end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate variable declaration'
+
+printf 'unit too_many_params;\nroutine f(a of i32, b of i32, c of i32, d of i32, e of i32, f of i32, g of i32, h of i32, i of i32) returns i32 give 0; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'too many parameters'
+
+printf 'unit rtn_no_give;\nroutine f(a of i32) returns i32 when a == 0 then give 1; end end\nentry main returns i32 give f(0); end\n' > "$tmp/src.dilo"
+expect_err 2 'missing give statement'
+
+printf 'unit rtn_no_acc;\nroutine f() returns i32 stdout.write("hi"); give 0; end\nentry main returns i32 give f(); end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdout.write'
+
+printf 'unit rtn_after_entry;\nentry main returns i32 give 0; end\nroutine f() returns i32 give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'unexpected trailing token'
+
+printf 'unit rtn_bad_ret;\nroutine f() returns i64 give 1; end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported type'
+
+printf 'unit rtn_unclosed;\nroutine f() returns i32 give 1;\n' > "$tmp/src.dilo"
+expect_err 2 "expected 'end'"
+
+printf 'unit entry_params;\nentry main(x of i32) returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected 'returns'"
+
 # Compiler I/O errors exit 1.
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
@@ -540,5 +778,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 77 ]
-printf '%s/77 checks passed\n' "$count"
+[ "$count" -eq 105 ]
+printf '%s/105 checks passed\n' "$count"
