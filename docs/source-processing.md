@@ -1,6 +1,6 @@
 # Source-processing design proposal
 
-Status: **proposal awaiting review** (not implemented; `grammar/diloscript.ebnf` is unchanged).
+Status: **partially implemented** — `while ... do ... end`, `text.len`, `text.byte_at`, `text.slice`, `access stdin.read;` (`stdin.read_all`), and `access stderr.write;` (`stderr.write`) are implemented in `dilocc0` (see [bootstrap/dilocc0/README.md](../bootstrap/dilocc0/README.md)). Owned mutable byte buffers (`bytes.*`) and full ownership/borrow checking remain **proposals awaiting review**.
 
 This note defines the minimum reusable primitives needed to write a Diloscript lexer and parser in Diloscript, without compiler-specific magic intrinsics or unapproved grammar changes.
 

@@ -1,6 +1,6 @@
 # dilocc0
 
-`dilocc0` is the first Diloscript compiler stage: a 11,669-byte standalone
+`dilocc0` is the first Diloscript compiler stage: a 13,695-byte standalone
 Linux x86-64 executable written in `hex4` symbolic assembly and built
 through the committed bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` ->
 `hex2` -> `hex3` -> `hex4` -> `dilocc0`). It reads `.dilo` source from
@@ -12,9 +12,12 @@ self-hosted Diloscript compiler.
 
 ## Files
 
-- `dilocc0.hex4src`: compiler source in `hex4` syntax (184 named symbols,
-  61,517 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
-- `test-dilocc0.sh`: 201 end-to-end shell checks (supports optional
+- `dilocc0.hex4src`: compiler source in `hex4` syntax (205 named symbols,
+  71,057 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+- `lex_demo.dilo`: small Diloscript lexer demonstrator (reads stdin,
+  tokenizes whitespace, integer runs, identifiers and punctuation using
+  `while`, `text.byte_at` and `text.slice`).
+- `test-dilocc0.sh`: 257 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
@@ -54,11 +57,16 @@ Forward calls, mutual recursion and direct recursion resolve through the
 call relocation table. No bytes are written to stdout until compilation
 succeeds.
 
-Generated executables have a single read/execute `PT_LOAD` segment
-(`r-x`, entry `0x4000b0`), a non-executable `PT_GNU_STACK` segment
-(`rw-`), and no interpreter or dynamic libraries. String bytes are placed
-immediately after machine code in the same `r-x` segment and addressed
-with RIP-relative `lea rsi, [rip + disp32]`.
+Generated executables have a 232-byte ELF64 header with:
+
+- `PT_LOAD` (`r-x`, vaddr `0x400000`, entry `0x4000e8`): machine code
+  followed immediately by read-only string literal bytes addressed with
+  RIP-relative `lea rax, [rip + disp32]`.
+- `PT_LOAD` (`rw-`, vaddr `0x600000`, `p_filesz=0`, `p_memsz=0x1000`):
+  zero-initialized BSS holding the `stdin.read_all` arena base pointer
+  and bump offset (`[0x600000]`, `[0x600008]`).
+- `PT_GNU_STACK` (`rw-`): non-executable stack.
+- No interpreter or dynamic libraries.
 
 Exit codes of `dilocc0`:
 
@@ -69,7 +77,7 @@ Exit codes of `dilocc0`:
 
 ## Supported language subset
 
-The lexer recognizes all 16 reserved words from
+The lexer recognizes all 18 reserved words from
 [docs/language.md](../../docs/language.md), identifiers
 (`[A-Za-z_][A-Za-z0-9_]*`, max 48 bytes, case-sensitive), decimal
 integer literals (unsigned magnitude up to `9223372036854775808`, with
@@ -86,8 +94,9 @@ fail at compile time. Leading zeros on decimal literals are accepted per
 Supported program structure:
 
 - `unit <path>;`
-- Zero or more `access stdout.write;` declarations (duplicates and any
-  other access path are rejected).
+- Zero or more access declarations (duplicates and any other access path
+  are rejected): `access stdout.write;`, `access stdin.read;`,
+  `access stderr.write;`.
 - Zero or more `routine <ident>([<params>]) returns <type> <body> end`
   declarations before `entry` (max 64 routines, max 8 parameters each;
   return types are `i32`, `i64`, `bool`, `text` and `void`; parameter and
@@ -99,11 +108,12 @@ Supported program structure:
   output, followed immediately by EOF; `i64`, `bool`, `text` and `void`
   entry return types are rejected with `entry must return i32`).
 - Statements:
-  - `stdout.write(<text_expr>);` (requires unit-level `access
-    stdout.write;`, enforced inside routines as well; accepts any `text`
-    expression including literals, variables, parameters and calls).
-    Non-empty writes loop on `EINTR` and partial writes and exit `1` on
-    write failure; empty `text` emits no syscall.
+  - `stdout.write(<text_expr>);` / `stderr.write(<text_expr>);`
+    (require unit-level `access stdout.write;` / `access stderr.write;`,
+    enforced inside routines as well; accept any `text` expression
+    including literals, variables, parameters and calls). Non-empty
+    writes loop on `EINTR` and partial writes and exit `1` on write
+    failure; empty `text` emits no syscall.
   - `<routine>(<args>);` (statement call; allowed for `void` and
     non-void routines, return value discarded).
   - `bind <ident> of <type> = <expr>;` (immutable; `i32`, `i64`, `bool`
@@ -113,6 +123,10 @@ Supported program structure:
   - `<ident> = <expr>;` (requires declared `vary` binding of matching
     type; no implicit conversions).
   - `when <bool_expr> then <body> [otherwise <body>] end`.
+  - `while <bool_expr> do <body> end` (condition reevaluated on every
+    iteration; body has its own lexical scope saved/restored like
+    `when`; no `break`/`continue`; does not satisfy non-void return
+    analysis because the loop may run zero times).
   - `give <expr>;` in non-void routines and `entry` (must match return
     type and hold on every reachable path; bare `give;` is rejected).
   - `give;` in `void` routines (`give <expr>;` is rejected). Per
@@ -150,6 +164,29 @@ Supported program structure:
   - Routine calls `<routine>(<args>)` (argument count and per-argument
     types checked; supports forward calls, nested calls and recursion;
     `void` calls rejected in expression position).
+  - Module-qualified expression calls:
+    - `text.len(s)` -> `i64` byte length (`0` or positive).
+    - `text.byte_at(s, index)` -> `i32` in `0`..`255` (requires `s` of
+      `text` and `index` of `i64`; unsigned byte load, no Unicode
+      normalization or character indexing; exits `5` if `index < 0` or
+      `index >= len`).
+    - `text.slice(s, start, end)` -> immutable `text` view (end
+      exclusive; requires `s` of `text`, `start`/`end` of `i64`; exits
+      `5` if `start < 0`, `end < 0`, `end < start`, or `end > len`;
+      empty slices return `(0, 0)` without dereferencing backing memory;
+      no heap copy).
+    - `stdin.read_all(max_bytes)` -> immutable `text` (requires
+      `access stdin.read;`, `max_bytes` of `i64`). Lazily maps a single
+      fixed 1,048,576-byte (1 MiB) anonymous `mmap` arena tracked in BSS
+      at `0x600000`, reads through EOF retrying `EINTR`, performs a
+      1-byte overflow probe on the stack when the cap is reached,
+      advances the bump offset by bytes actually read, and returns
+      `(0, 0)` when empty. Backing memory is never freed or overwritten,
+      so all `text` views and slices remain valid for the process
+      lifetime and repeated reads cannot allocate beyond 1 MiB total.
+      Exits `6` if `max_bytes < 0`, `max_bytes > 1048576`, or input
+      exceeds `max_bytes` or remaining arena budget; exits `1` on
+      `mmap`/`read` error.
   - Parentheses `(<expr>)`.
   - Unary `-` (`i32` or `i64`) and `not` (`bool`).
   - Binary `*`, `/`, `%`, `+`, `-` (`i32` or `i64`, standard precedence,
@@ -236,6 +273,12 @@ and each `when`/`otherwise` branch:
     by `0` exits the process with status `3`; `INT32_MIN / -1`,
     `INT32_MIN % -1`, `INT64_MIN / -1` and `INT64_MIN % -1` exit with
     status `4`.
+  - Runtime `text.byte_at` and `text.slice` bounds failures exit `5`
+    (checks reject negative indices before unsigned comparisons to avoid
+    overflow).
+  - Runtime `stdin.read_all` capacity/limit failures exit `6` (negative
+    `max_bytes`, `max_bytes > 1048576`, or input exceeding `max_bytes`
+    or remaining 1 MiB arena budget). I/O errors exit `1`.
 
 ## Build and test
 
@@ -260,9 +303,10 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-0a991a0a85ac4a0eef5daec09246265e547dcc010b8ab70d2dc3ea464381f95b  dilocc0
-b510a5d855a734867ea1574d3c74267d51a326b7e40f87a8f0dcd947696860ee  hello (from examples/hello.dilo)
-cdad63e5fac2085d14c67d1e80a5be5cc19d024a2fa46c221b5858695b648f44  square (from examples/square.dilo)
+caccdae3281cad7ef644b4f18cecb71221880d85cfef483aa6f82b84e506009b  dilocc0
+c1730f198707b95ccd4fc9292ed37ead4ec51f76684d9d2caefffd949cadf9d9  hello (from examples/hello.dilo)
+9de2827967a882ebd54cc02c2a9718b34169dc71c610db0aa0b5458a0ded6f92  square (from examples/square.dilo)
+b6d45de6c6d78a9b379ba74fb24350524c38ca5b0b8c7206af0ed52b120cd0b5  lex_demo (from bootstrap/dilocc0/lex_demo.dilo)
 ```
 
 No Rust, C, Python, LLVM, external assembler, linker or interpreter is
@@ -282,32 +326,45 @@ and disassembled machine code.
   with `unsupported call`). `examples/reject-secret.dilo` remains
   rejected with `unsupported type` (`Secret<text>`).
 - Supported types are `i32`, `i64`, `bool`, immutable `text` (literals,
-  bindings, reassignment, parameters, returns, `==`/`!=`, and
-  `stdout.write`), and `void` (routine return only). Unsigned integers,
+  `stdin.read_all`, `text.len`/`text.byte_at`/`text.slice`, bindings,
+  reassignment, parameters, returns, `==`/`!=`, `stdout.write` and
+  `stderr.write`), and `void` (routine return only). Unsigned integers,
   other widths, generics, collections, UTF-8 validation, string
-  concatenation/indexing/slicing, mutable byte buffers, `stdin.read`,
-  `stderr.write`, loops, ownership/borrowing checks, `Secret<T>`
-  tracking, networking, libraries and logical `and`/`or` are not
-  implemented.
-- Note that `emit_text_lit` emits each non-empty literal occurrence into
-  the 65,536-byte data buffer separately (no literal deduplication), and
-  source input is capped at 65,536 bytes.
+  concatenation, mutable byte buffers, filesystem/network access,
+  ownership/borrowing checks, `Secret<T>` tracking, libraries, `break`,
+  `continue`, and logical `and`/`or` are not implemented.
+- Lifetime note: there is no general borrow checker yet. Views produced
+  by string literals and `stdin.read_all` (and slices derived from them)
+  are memory-safe only because both backing regions are immutable and
+  process-lifetime (`r-x` segment or 1 MiB bump-allocated `mmap` arena).
+  Adding mutable byte buffers will require either a static
+  freeze-before-borrow rule or full borrow checking.
+- Note that `stdin.read_all` reads through EOF on the calling file
+  descriptor; on a regular file or pipe the first call hits EOF and
+  subsequent calls return `""`, while on a non-sticky source cumulative
+  reads across all calls are capped at 1 MiB. Also `emit_text_lit` emits
+  each non-empty literal occurrence into the 65,536-byte data buffer
+  separately (no literal deduplication), and source input is capped at
+  65,536 bytes.
 - Unresolved language-design decisions remain conservative/provisional:
   shadowing of an enclosing variable or parameter name is rejected;
   runtime `+`/`-`/`*`/unary `-` wrap; runtime `/` and `%` exit `3` on
-  zero divisor and `4` on `MIN / -1` or `MIN % -1`; untyped literals on
-  the LHS of comparisons default to `i32` if in range, so `100 ==
-  counter_i64` fails while `counter_i64 == 100` succeeds.
+  zero divisor and `4` on `MIN / -1` or `MIN % -1`; `text.byte_at` and
+  `text.slice` exit `5` on out-of-bounds; `stdin.read_all` exits `6` on
+  limit/budget violation; untyped literals on the LHS of comparisons
+  default to `i32` if in range, so `100 == counter_i64` fails while
+  `counter_i64 == 100` succeeds.
 - Caps: 64 routines, 8 parameters per routine, 1,024 call relocations,
   64 simultaneously live variable entries and 512 bytes of local frame
   storage per invocation, 48-byte identifiers, 4,094 source tokens,
   65,536-byte input/string pool/data buffer, 131,072-byte code buffer,
-  64 shared nesting levels for blocks, calls and expressions, and 1,024
-  `stdout.write`/text-literal relocations.
+  1,048,576-byte total `stdin.read_all` arena, 64 shared nesting levels
+  for blocks, loops, calls and expressions, and 1,024 text-literal
+  relocations.
 - Each routine invocation allocates a fixed 512-byte local frame even if
   fewer locals are declared (so very deep recursion consumes ~528 bytes
   plus argument slots per frame).
-- Next required work: review and approve
-  [docs/source-processing.md](../../docs/source-processing.md) (`while`
-  loop, `stdin.read`, `stderr.write`, byte indexing/slicing and bounded
-  mutable byte buffers) before implementing a Diloscript-written lexer.
+- Next required work: design and implement safe bounded mutable byte
+  buffers (`bytes.*`) and freeze/ownership rules from
+  [docs/source-processing.md](../../docs/source-processing.md) before
+  building a self-hosted Diloscript lexer and ELF emitter.

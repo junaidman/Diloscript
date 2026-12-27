@@ -39,7 +39,7 @@ end
 
 `bind` introduces an immutable binding and `vary` introduces a mutable one. Both declare a type with `of`. Assignment changes an existing mutable binding. Routine signatures specify a result after `returns`; `give` returns from the routine. A void routine may use `give;` or reach the end of its body.
 
-A conditional uses `when ... then`, optionally followed by `otherwise`, and ends with `end`. Conditions must be Boolean. Non-void routines must return a value on every reachable path.
+A conditional uses `when ... then`, optionally followed by `otherwise`, and ends with `end`. A loop uses `while ... do ... end` without `break` or `continue`. Conditions must be Boolean. Non-void routines must return a value on every reachable path; a `while` loop alone does not guarantee that a non-void routine returns.
 
 The initial types are signed and unsigned fixed-width integers, `bool`, `text` and `void`. Decimal integer literals take their type from context; a checker must reject out-of-range values. Arithmetic has the precedence shown in the grammar. Overflow, division by zero and narrowing conversions need explicit rules before native code generation. General-purpose inference, borrowing syntax, collections and generic declarations are not part of the initial subset.
 
@@ -49,7 +49,7 @@ Files use UTF-8. Identifiers start with an ASCII letter or underscore and contin
 
 Integer tokens contain one or more decimal digits. A minus sign is a separate unary operator. Strings use double quotes, cannot span a physical line, and support `\\`, `\"`, `\n`, `\r` and `\t` escapes. A double slash outside a string starts a comment through the end of a line. Whitespace outside strings separates tokens but indentation has no grammatical meaning. Read two-character operators before their single-character prefixes.
 
-Reserved words: `unit`, `access`, `routine`, `entry`, `of`, `returns`, `bind`, `vary`, `give`, `when`, `then`, `otherwise`, `end`, `not`, `true`, `false`.
+Reserved words: `unit`, `access`, `routine`, `entry`, `of`, `returns`, `bind`, `vary`, `give`, `when`, `then`, `otherwise`, `while`, `do`, `end`, `not`, `true`, `false`.
 
 ## Examples
 

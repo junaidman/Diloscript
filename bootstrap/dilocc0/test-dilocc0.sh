@@ -209,9 +209,12 @@ printf 'unit bad_acc;\naccess network.send;\nentry main returns i32 give 0; end\
 expect_err 2 'unsupported access declaration'
 
 printf 'unit dup_acc;\naccess stdout.write;\naccess stdout.write;\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
-expect_err 2 'duplicate access stdout.write'
+expect_err 2 'duplicate access declaration'
 
 printf 'unit bad_call;\naccess stdout.write;\nentry main returns i32\n  stderr.write("x");\n  give 0;\nend\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stderr.write'
+
+printf 'unit bad_call2;\naccess stdout.write;\nentry main returns i32\n  network.send("x");\n  give 0;\nend\n' > "$tmp/src.dilo"
 expect_err 2 'unsupported call'
 
 printf 'unit bad_ret;\nentry main returns i64 give 0; end\n' > "$tmp/src.dilo"
@@ -1509,6 +1512,354 @@ expect_err 2 'type mismatch'
 printf 'unit i_arg_bad;\nroutine f(x of i64) returns i64 give x; end\nentry main returns i32 when f("a") == 1 then give 0; end give 1; end\n' > "$tmp/src.dilo"
 expect_err 2 'type mismatch'
 
+# 14. Native while loops, text.len/byte_at/slice, stdin.read_all, stderr.write, and lex_demo.dilo.
+
+# while: zero iterations, condition reevaluation, sum 1..100, nested loops, early give/give;, pr_skip_loop.
+cat > "$tmp/src.dilo" <<'EOF'
+unit while_demo;
+access stdout.write;
+routine find_ge(limit of i32) returns i32
+    vary i of i32 = 0;
+    while i < 100 do
+        when i >= limit then
+            give i;
+        end
+        i = i + 1;
+    end
+    give -1;
+end
+routine put_dots(n of i32) returns void
+    vary i of i32 = 0;
+    while i < n do
+        when i == 3 then
+            give;
+        end
+        stdout.write(".");
+        i = i + 1;
+    end
+end
+entry main returns i32
+    vary zero of i32 = 0;
+    while false do
+        zero = 99;
+    end
+    vary neg of i32 = 5;
+    while neg < 0 do
+        zero = 88;
+    end
+    vary sum of i32 = 0;
+    vary k of i32 = 1;
+    while k <= 100 do
+        sum = sum + k;
+        k = k + 1;
+    end
+    vary grid of i32 = 0;
+    vary r of i32 = 0;
+    while r < 4 do
+        vary c of i32 = 0;
+        while c < 5 do
+            grid = grid + 1;
+            c = c + 1;
+        end
+        r = r + 1;
+    end
+    put_dots(5);
+    when zero == 0 then
+        when sum == 5050 then
+            when grid == 20 then
+                when find_ge(7) == 7 then
+                    when find_ge(200) == -1 then
+                        stdout.write("ok\n");
+                        give 0;
+                    end
+                end
+            end
+        end
+    end
+    give 1;
+end
+EOF
+printf '...ok\n' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Loop-local slot reuse (62 outer + 1 loop flag + 10 sequential loop-locals = max 64 live) and lexical isolation.
+{
+    printf 'unit w_reuse;\nentry main returns i32\n'
+    i=0
+    while [ "$i" -lt 62 ]; do
+        printf '  bind v%d of i32 = %d;\n' "$i" "$i"
+        i=$((i+1))
+    done
+    printf '  vary flag of bool = true;\n'
+    i=0
+    while [ "$i" -lt 10 ]; do
+        printf '  flag = true; while flag do bind t of i32 = %d; flag = false; end\n' "$i"
+        i=$((i+1))
+    done
+    printf '  give v0 + v61;\nend\n'
+} > "$tmp/src.dilo"
+: > "$tmp/expected"
+compile_and_run 61 "$tmp/expected"
+
+# Loop-local negative checks & while does not satisfy non-void return.
+printf 'unit w_leak;\nentry main returns i32 while false do bind x of i32 = 1; end give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared variable'
+printf 'unit w_immut;\nentry main returns i32 bind x of i32 = 1; while false do x = 2; end give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'cannot assign to immutable binding'
+printf 'unit w_shadow;\nentry main returns i32 bind x of i32 = 1; while false do bind x of i32 = 2; end give x; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate variable declaration'
+printf 'unit w_noret;\nroutine f() returns i32 while true do give 0; end end\nentry main returns i32 give f(); end\n' > "$tmp/src.dilo"
+expect_err 2 'missing give statement'
+printf 'unit w_nonbool;\nentry main returns i32 while 1 do give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+printf 'unit w_str;\nentry main returns i32 while "x" do give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected bool'
+printf 'unit w_nodo;\nentry main returns i32 while true give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected 'do'"
+printf 'unit w_else;\nentry main returns i32 while false do otherwise end give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected 'end'"
+
+# text.len, text.byte_at, text.slice valid cases including UTF-8 byte length, empty & nested slices.
+printf 'unit txt_ops;\naccess stdout.write;\nroutine mid(s of text) returns text give text.slice(s, 1, text.len(s) - 1); end\nentry main returns i32\n  bind u of text = "caf\303\251";\n  when text.len("") == 0 then\n    when text.len("abc") == 3 then\n      when text.len("\\n\\t\\\\\\"") == 4 then\n        when text.len(u) == 5 then\n          when text.byte_at(u, 3) == 195 then\n            when text.byte_at(u, 4) == 169 then\n              when text.slice("", 0, 0) == "" then\n                when text.slice("abc", 3, 3) == "" then\n                  when text.slice("abc", 0, 3) == "abc" then\n                    when mid(text.slice("abcdef", 0, 6)) == "bcde" then\n                      stdout.write(text.slice("XhelloY", 1, 6));\n                      give 0;\n                    end\n                  end\n                end\n              end\n            end\n          end\n        end\n      end\n    end\n  end\n  give 1;\nend\n' > "$tmp/src.dilo"
+printf 'hello' > "$tmp/expected"
+compile_and_run 0 "$tmp/expected"
+
+# Full byte range 0..255 via stdin.read_all (proves binary-safe, NUL-safe, unsigned byte_at 0..255).
+cat > "$tmp/src.dilo" <<'EOF'
+unit allbytes;
+access stdin.read;
+entry main returns i32
+    bind buf of text = stdin.read_all(256);
+    when text.len(buf) != 256 then give 9; end
+    vary i of i64 = 0;
+    while i < 256 do
+        bind b of i32 = text.byte_at(buf, i);
+        bind want of i64 = i;
+        when b < 0 then give 10; end
+        when b > 255 then give 11; end
+        when text.byte_at(text.slice(buf, i, i + 1), 0) != b then give 12; end
+        when b == 0 then when i != 0 then give 13; end end
+        when b == 255 then when i != 255 then give 14; end end
+        when b == 128 then when i != 128 then give 15; end end
+        i = i + 1;
+    end
+    give 0;
+end
+EOF
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/ab"
+chmod +x "$tmp/ab"
+: > "$tmp/all256"
+i=0
+while [ "$i" -lt 256 ]; do
+    oct=$(printf '%03o' "$i")
+    printf "\\$oct" >> "$tmp/all256"
+    i=$((i+1))
+done
+run_bin "$tmp/ab" < "$tmp/all256"
+count=$((count+1))
+
+# Bounds checks for text.byte_at and text.slice (all exit 5, no overflow).
+: > "$tmp/expected"
+for expr in \
+    'text.byte_at("", 0)' \
+    'text.byte_at("abc", -1)' \
+    'text.byte_at("abc", 3)' \
+    'text.byte_at("abc", -9223372036854775808)' \
+    'text.byte_at("abc", 9223372036854775807)'
+do
+    printf 'unit oob;\nentry main returns i32 give %s; end\n' "$expr" > "$tmp/src.dilo"
+    compile_and_run 5 "$tmp/expected"
+done
+for expr in \
+    'text.slice("abc", -1, 1)' \
+    'text.slice("abc", 0, -1)' \
+    'text.slice("abc", 2, 1)' \
+    'text.slice("abc", 0, 4)' \
+    'text.slice("abc", 4, 4)' \
+    'text.slice("abc", -9223372036854775808, 0)' \
+    'text.slice("abc", 0, 9223372036854775807)' \
+    'text.slice("", 0, 1)'
+do
+    printf 'unit soob;\nentry main returns i32 when %s == "" then give 0; end give 1; end\n' "$expr" > "$tmp/src.dilo"
+    compile_and_run 5 "$tmp/expected"
+done
+
+# stdin.read_all and stderr.write: EOF, exact limit, over limit, negative/over-1MiB, repeated reads, separation, I/O errors.
+cat > "$tmp/src.dilo" <<'EOF'
+unit io_sep;
+access stdin.read;
+access stdout.write;
+access stderr.write;
+routine load_it(n of i64) returns text
+    give stdin.read_all(n);
+end
+routine warn(msg of text) returns void
+    stderr.write(msg);
+end
+entry main returns i32
+    bind first of text = load_it(100);
+    vary reps of i32 = 0;
+    while reps < 200 do
+        bind again of text = stdin.read_all(1000000);
+        when again != "" then give 9; end
+        reps = reps + 1;
+    end
+    stdout.write(first);
+    warn("err-line\n");
+    stderr.write("");
+    give 0;
+end
+EOF
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/iosep"
+chmod +x "$tmp/iosep"
+printf 'hello-stdin\n' | run_bin "$tmp/iosep" > "$tmp/out" 2> "$tmp/err"
+printf 'hello-stdin\n' > "$tmp/exp_o"
+printf 'err-line\n' > "$tmp/exp_e"
+cmp "$tmp/exp_o" "$tmp/out"
+cmp "$tmp/exp_e" "$tmp/err"
+count=$((count+1))
+# Empty stdin.
+: > "$tmp/exp_o"
+: < /dev/null | run_bin "$tmp/iosep" > "$tmp/out" 2> "$tmp/err"
+cmp "$tmp/exp_o" "$tmp/out"
+cmp "$tmp/exp_e" "$tmp/err"
+count=$((count+1))
+# stderr write error exits 1.
+rc=0
+run_bin "$tmp/iosep" < /dev/null > "$tmp/out" 2</dev/null || rc=$?
+[ "$rc" -eq 1 ]
+count=$((count+1))
+# stdin read error exits 1.
+rc=0
+run_bin "$tmp/iosep" 0>/dev/null > "$tmp/out" 2> "$tmp/err" || rc=$?
+[ "$rc" -eq 1 ]
+count=$((count+1))
+
+# Exact-limit and over-limit stdin.read_all (0, 5, 1048576).
+printf 'unit lim0;\naccess stdin.read;\nentry main returns i32 when stdin.read_all(0) == "" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/lim0" && chmod +x "$tmp/lim0"
+run_bin "$tmp/lim0" < /dev/null
+rc=0; printf 'x' | run_bin "$tmp/lim0" || rc=$?; [ "$rc" -eq 6 ]
+count=$((count+1))
+
+printf 'unit lim5;\naccess stdin.read;\nentry main returns i32 when stdin.read_all(5) == "abcde" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/lim5" && chmod +x "$tmp/lim5"
+printf 'abcde' | run_bin "$tmp/lim5"
+rc=0; printf 'abcdef' | run_bin "$tmp/lim5" || rc=$?; [ "$rc" -eq 6 ]
+count=$((count+1))
+
+cat > "$tmp/src.dilo" <<'EOF'
+unit lim1m;
+access stdin.read;
+entry main returns i32
+    bind b of text = stdin.read_all(1048576);
+    when text.len(b) == 1048576 then
+        when text.byte_at(b, 0) == 97 then
+            when text.byte_at(b, 1048575) == 97 then
+                give 0;
+            end
+        end
+    end
+    give 1;
+end
+EOF
+run_bin "$cc" < "$tmp/src.dilo" > "$tmp/lim1m" && chmod +x "$tmp/lim1m"
+head -c 1048576 /dev/zero | tr '\000' 'a' | run_bin "$tmp/lim1m"
+rc=0; head -c 1048577 /dev/zero | tr '\000' 'a' | run_bin "$tmp/lim1m" || rc=$?; [ "$rc" -eq 6 ]
+count=$((count+1))
+
+# Negative and > 1 MiB max_bytes trap exit 6.
+printf 'unit lim_neg;\naccess stdin.read;\nentry main returns i32 bind b of text = stdin.read_all(-1); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 6 "$tmp/expected"
+printf 'unit lim_big;\naccess stdin.read;\nentry main returns i32 bind b of text = stdin.read_all(1048577); give 0; end\n' > "$tmp/src.dilo"
+compile_and_run 6 "$tmp/expected"
+
+# Denied capability, type, and arity checks for stdin.read, stderr.write, and text.*.
+printf 'unit no_in;\nentry main returns i32 bind b of text = stdin.read_all(10); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdin.read'
+printf 'unit no_in_r;\nroutine f() returns text give stdin.read_all(10); end\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stdin.read'
+printf 'unit no_err;\nentry main returns i32 stderr.write("x"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'undeclared access stderr.write'
+printf 'unit dup_in;\naccess stdin.read;\naccess stdin.read;\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate access declaration'
+printf 'unit dup_err;\naccess stderr.write;\naccess stderr.write;\nentry main returns i32 give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'duplicate access declaration'
+printf 'unit err_int;\naccess stderr.write;\nentry main returns i32 stderr.write(1); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected text'
+printf 'unit in_i32;\naccess stdin.read;\nentry main returns i32 bind n of i32 = 1; bind b of text = stdin.read_all(n); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit len_int;\nentry main returns i32 when text.len(1) == 0 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch: expected text'
+printf 'unit len_2;\nentry main returns i32 when text.len("a", 1) == 0 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ')'"
+printf 'unit ba_i32;\nentry main returns i32 bind i of i32 = 0; give text.byte_at("a", i); end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit ba_1;\nentry main returns i32 give text.byte_at("a"); end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ','"
+printf 'unit sl_i32;\nentry main returns i32 bind i of i32 = 0; when text.slice("a", i, 1) == "" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'type mismatch'
+printf 'unit sl_2;\nentry main returns i32 when text.slice("a", 0) == "" then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 "expected ','"
+printf 'unit mod_bad;\nentry main returns i32 when text.nope("a") == 0 then give 0; end give 1; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+printf 'unit mod_out_expr;\naccess stdout.write;\nentry main returns i32 bind x of i32 = stdout.write("a"); give 0; end\n' > "$tmp/src.dilo"
+expect_err 2 'unsupported call'
+
+# Real Diloscript lexer demonstrator (bootstrap/dilocc0/lex_demo.dilo): determinism + 5 input shapes.
+run_bin "$cc" < bootstrap/dilocc0/lex_demo.dilo > "$tmp/lex_a"
+run_bin "$cc" < bootstrap/dilocc0/lex_demo.dilo > "$tmp/lex_b"
+cmp "$tmp/lex_a" "$tmp/lex_b"
+chmod +x "$tmp/lex_a"
+count=$((count+1))
+
+# 1) Diloscript source.
+run_bin "$tmp/lex_a" < examples/square.dilo > "$tmp/lo" 2> "$tmp/le"
+[ ! -s "$tmp/le" ]
+grep -qx 'ID routine' "$tmp/lo"
+grep -qx 'ID square' "$tmp/lo"
+grep -qx 'INT 100' "$tmp/lo"
+grep -qx 'PUNCT ;' "$tmp/lo"
+count=$((count+1))
+
+# 2) Different arbitrary input.
+printf '_foo123 = 45 + (67);\n' | run_bin "$tmp/lex_a" > "$tmp/lo" 2> "$tmp/le"
+[ ! -s "$tmp/le" ]
+printf 'ID _foo123\nPUNCT =\nINT 45\nPUNCT +\nPUNCT (\nINT 67\nPUNCT )\nPUNCT ;\n' > "$tmp/lex_exp"
+cmp "$tmp/lex_exp" "$tmp/lo"
+count=$((count+1))
+
+# 3) Empty input.
+run_bin "$tmp/lex_a" < /dev/null > "$tmp/lo" 2> "$tmp/le"
+[ ! -s "$tmp/lo" ]
+[ ! -s "$tmp/le" ]
+count=$((count+1))
+
+# 4) UTF-8 bytes & unsupported characters -> stdout has valid tokens, stderr reports BAD bytes, exit 2.
+rc=0
+printf 'caf\303\251@1' | run_bin "$tmp/lex_a" > "$tmp/lo" 2> "$tmp/le" || rc=$?
+[ "$rc" -eq 2 ]
+printf 'ID caf\nINT 1\n' > "$tmp/lex_exp"
+cmp "$tmp/lex_exp" "$tmp/lo"
+printf 'BAD \303\nBAD \251\nBAD @\n' > "$tmp/lex_err"
+cmp "$tmp/lex_err" "$tmp/le"
+count=$((count+1))
+
+# 5) Long input (50,000 bytes = 10,000 x 'x1+2 ' -> 30,000 tokens).
+{
+    i=0
+    while [ "$i" -lt 10000 ]; do
+        printf 'x1+2 '
+        i=$((i+1))
+    done
+} > "$tmp/long_lex_in"
+run_bin "$tmp/lex_a" < "$tmp/long_lex_in" > "$tmp/lo" 2> "$tmp/le"
+[ ! -s "$tmp/le" ]
+[ "$(wc -l < "$tmp/lo")" -eq 30000 ]
+[ "$(head -n 1 "$tmp/lo")" = 'ID x1' ]
+[ "$(tail -n 1 "$tmp/lo")" = 'INT 2' ]
+count=$((count+1))
+
 # Compiler I/O errors exit 1.
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
@@ -1519,5 +1870,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 201 ]
-printf '%s/201 checks passed\n' "$count"
+[ "$count" -eq 257 ]
+printf '%s/257 checks passed\n' "$count"

@@ -1,0 +1,140 @@
+unit lex_demo;
+access stdin.read;
+access stdout.write;
+access stderr.write;
+
+routine is_ws(b of i32) returns bool
+    when b == 32 then give true; end
+    when b == 9 then give true; end
+    when b == 10 then give true; end
+    when b == 13 then give true; end
+    give false;
+end
+
+routine is_digit(b of i32) returns bool
+    when b >= 48 then
+        when b <= 57 then
+            give true;
+        end
+    end
+    give false;
+end
+
+routine is_id_start(b of i32) returns bool
+    when b == 95 then give true; end
+    when b >= 65 then
+        when b <= 90 then give true; end
+    end
+    when b >= 97 then
+        when b <= 122 then give true; end
+    end
+    give false;
+end
+
+routine is_id_cont(b of i32) returns bool
+    when is_id_start(b) then give true; end
+    give is_digit(b);
+end
+
+routine is_punct(b of i32) returns bool
+    when b == 59 then give true; end
+    when b == 44 then give true; end
+    when b == 46 then give true; end
+    when b == 40 then give true; end
+    when b == 41 then give true; end
+    when b == 43 then give true; end
+    when b == 45 then give true; end
+    when b == 42 then give true; end
+    when b == 47 then give true; end
+    when b == 37 then give true; end
+    when b == 61 then give true; end
+    when b == 60 then give true; end
+    when b == 62 then give true; end
+    when b == 33 then give true; end
+    when b == 58 then give true; end
+    when b == 123 then give true; end
+    when b == 125 then give true; end
+    give false;
+end
+
+routine scan_digits(src of text, start of i64, n of i64) returns i64
+    vary p of i64 = start;
+    vary scanning of bool = true;
+    while scanning do
+        when p < n then
+            when is_digit(text.byte_at(src, p)) then
+                p = p + 1;
+            otherwise
+                scanning = false;
+            end
+        otherwise
+            scanning = false;
+        end
+    end
+    give p;
+end
+
+routine scan_ident(src of text, start of i64, n of i64) returns i64
+    vary p of i64 = start + 1;
+    vary scanning of bool = true;
+    while scanning do
+        when p < n then
+            when is_id_cont(text.byte_at(src, p)) then
+                p = p + 1;
+            otherwise
+                scanning = false;
+            end
+        otherwise
+            scanning = false;
+        end
+    end
+    give p;
+end
+
+entry main returns i32
+    bind src of text = stdin.read_all(65536);
+    bind n of i64 = text.len(src);
+    vary pos of i64 = 0;
+    vary errors of i32 = 0;
+
+    while pos < n do
+        bind b of i32 = text.byte_at(src, pos);
+        when is_ws(b) then
+            pos = pos + 1;
+        otherwise
+            when is_digit(b) then
+                bind end_p of i64 = scan_digits(src, pos, n);
+                stdout.write("INT ");
+                stdout.write(text.slice(src, pos, end_p));
+                stdout.write("\n");
+                pos = end_p;
+            otherwise
+                when is_id_start(b) then
+                    bind end_p of i64 = scan_ident(src, pos, n);
+                    stdout.write("ID ");
+                    stdout.write(text.slice(src, pos, end_p));
+                    stdout.write("\n");
+                    pos = end_p;
+                otherwise
+                    when is_punct(b) then
+                        stdout.write("PUNCT ");
+                        stdout.write(text.slice(src, pos, pos + 1));
+                        stdout.write("\n");
+                        pos = pos + 1;
+                    otherwise
+                        stderr.write("BAD ");
+                        stderr.write(text.slice(src, pos, pos + 1));
+                        stderr.write("\n");
+                        errors = errors + 1;
+                        pos = pos + 1;
+                    end
+                end
+            end
+        end
+    end
+
+    when errors > 0 then
+        give 2;
+    end
+    give 0;
+end

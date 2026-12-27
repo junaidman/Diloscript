@@ -12,10 +12,11 @@ Parameter      = Identifier, "of", Type ;
 Type           = Path, [ "<", Type, { ",", Type }, ">" ] ;
 
 Body           = { Statement } ;
-Statement      = Binding | Assignment | Branch | Give | Call, ";" ;
+Statement      = Binding | Assignment | Branch | Loop | Give | Call, ";" ;
 Binding        = ( "bind" | "vary" ), Identifier, "of", Type, "=", Expression, ";" ;
 Assignment     = Identifier, "=", Expression, ";" ;
 Branch         = "when", Expression, "then", Body, [ "otherwise", Body ], "end" ;
+Loop           = "while", Expression, "do", Body, "end" ;
 Give           = "give", [ Expression ], ";" ;
 
 Expression     = Equality ;
