@@ -1,6 +1,6 @@
 # Hex seed experiment
 
-A 338-byte Linux x86-64 executable that reads hexadecimal pairs from standard input and writes the resulting bytes to standard output. It is a first experiment in bootstrapping, not a Diloscript compiler. The final bootstrap target has not been selected.
+A 338-byte Linux x86-64 executable that reads hexadecimal pairs from standard input and writes the resulting bytes to standard output. It is a first experiment in bootstrapping, not a Diloscript compiler. Linux x86-64 is the first bootstrap target.
 
 - `hex0.hex`: the full ELF in hexadecimal.
 - `hex0.elf`: the corresponding machine-code executable.
@@ -34,7 +34,7 @@ SHA-256 of the executable:
 ebbab098d0bbeee65c2af20b0d486f315b00c77e22458fdc488eb3742af24ae3
 ```
 
-The experiment proves that we can start from a small native executable and recover bytes without a compiler toolchain. It does not prove that Diloscript can compile itself. The next step is to agree on the initial instruction set and design a tiny symbolic instruction encoder or an intentionally limited compiler stage that this seed can materialise.
+The experiment proves that we can start from a small native executable and recover bytes without a compiler toolchain. It does not prove that Diloscript can compile itself. The next step is to extend the seed with symbolic addresses.
 
 ## Annotated hex (second seed)
 
@@ -68,3 +68,56 @@ Expected SHA-256 sums:
 ```
 
 The second test script covers 23 cases, including the byte range, comments, invalid input, I/O failures, self-reproduction and execution of the separate ELF. The committed source and executable seed are enough to reproduce these programs; no assembler or compiler is required. The output ELF files are build artifacts and are not committed. Neither seed understands the Diloscript grammar or resolves symbolic labels yet.
+
+## Relative labels (third seed)
+
+`hex1` resolves relative addresses in annotated hex files. The resolver is a
+657-byte ELF executable built by `hex0c`. It accepts the same hexadecimal,
+whitespace and comment syntax, plus two forms:
+
+- `:A` defines label A at the current output offset.
+- `@A` writes a signed 32-bit little-endian displacement from the end of
+  that field to label A.
+
+The names are single uppercase letters A through Z. Definitions and
+references can occur only at byte boundaries. Both forward and backward
+references work; duplicate definitions and missing labels are errors.
+
+For example, `e9 @A 90 :A cc` produces `e9 01 00 00 00 90 cc`.
+The opcode is still written in hex; only the address is resolved.
+
+The resolver reads at most 65,536 bytes of input into an anonymous
+read/write mapping, then scans twice: first to record labels and count
+output bytes, then to resolve references. The 131,072-byte output buffer
+bounds all possible expansions. It produces no output for invalid input
+(exit 2); I/O or allocation failures return 1. Interrupted read/write
+system calls are retried. There are no runtime library dependencies.
+The code segment is read/execute and the stack is non-executable.
+
+```sh
+./hex0.elf < hex0c.hex > hex0c.elf
+chmod +x hex0c.elf
+./hex0c.elf < hex1.hexsrc > hex1.elf
+chmod +x hex1.elf
+./hex1.elf < hello.hex1src > hello.elf
+chmod +x hello.elf
+./hello.elf
+sh test-hex1.sh
+```
+
+`hello.hex1src` uses symbolic references instead of manually calculated
+displacements. Its output is byte-for-byte identical to the previous
+`hello.hexsrc`.
+
+SHA-256 of the third seed:
+
+```text
+b66c7059a603d44a306428be95c652f58ba2820ebc38c7c369c7ff6b7404e801
+```
+
+The annotated machine bytes are the bootstrap source. GNU binutils was used
+during development to check instruction encodings; neither it nor any
+compiler or linker is necessary to rebuild the seed from this source.
+The 35 shell checks cover malformed input, forward/backward references,
+buffer limits, exact reconstruction, and executable output. The resolver
+still does not parse instruction mnemonics or Diloscript source.

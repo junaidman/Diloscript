@@ -1,0 +1,195 @@
+# ELF64 header: Linux x86-64, entry 0x4000b0, RX file segment, non-executable stack.
+7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 # 0000
+02 00 3e 00 01 00 00 00 b0 00 40 00 00 00 00 00 # 0010
+40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0020
+00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
+01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
+00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
+91 02 00 00 00 00 00 00 91 02 00 00 00 00 00 00 # 0060
+00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
+00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00 # 00a0
+
+# Native label resolver. Offsets in comments include the ELF header.
+
+# _start:
+b8 09 00 00 00                         # 00b0  mov    eax,0x9
+31 ff                                  # 00b5  xor    edi,edi
+be 00 20 03 00                         # 00b7  mov    esi,0x32000
+ba 03 00 00 00                         # 00bc  mov    edx,0x3
+41 ba 22 00 00 00                      # 00c1  mov    r10d,0x22
+49 c7 c0 ff ff ff ff                   # 00c7  mov    r8,0xffffffffffffffff
+45 31 c9                               # 00ce  xor    r9d,r9d
+0f 05                                  # 00d1  syscall
+48 85 c0                               # 00d3  test   rax,rax
+0f 88 a2 01 00 00                      # 00d6  js     1ce <io_error>
+49 89 c4                               # 00dc  mov    r12,rax
+4d 8d b4 24 00 10 01 00                # 00df  lea    r14,[r12+0x11000]
+4d 8d bc 24 00 10 03 00                # 00e7  lea    r15,[r12+0x31000]
+4c 89 ff                               # 00ef  mov    rdi,r15
+b9 1a 00 00 00                         # 00f2  mov    ecx,0x1a
+b8 ff ff ff ff                         # 00f7  mov    eax,0xffffffff
+fc                                     # 00fc  cld
+f3 ab                                  # 00fd  rep stos DWORD PTR es:[rdi],eax
+45 31 ed                               # 00ff  xor    r13d,r13d
+
+# read_more:
+31 c0                                  # 0102  xor    eax,eax
+31 ff                                  # 0104  xor    edi,edi
+4b 8d 34 2c                            # 0106  lea    rsi,[r12+r13*1]
+ba 01 00 01 00                         # 010a  mov    edx,0x10001
+4c 29 ea                               # 010f  sub    rdx,r13
+0f 05                                  # 0112  syscall
+48 83 f8 fc                            # 0114  cmp    rax,0xfffffffffffffffc
+74 e8                                  # 0118  je     52 <read_more>
+48 85 c0                               # 011a  test   rax,rax
+0f 88 5b 01 00 00                      # 011d  js     1ce <io_error>
+74 12                                  # 0123  je     87 <start_passes>
+49 01 c5                               # 0125  add    r13,rax
+49 81 fd 00 00 01 00                   # 0128  cmp    r13,0x10000
+0f 87 50 01 00 00                      # 012f  ja     1d5 <input_error>
+eb cb                                  # 0135  jmp    52 <read_more>
+
+# start_passes:
+31 db                                  # 0137  xor    ebx,ebx
+
+# new_pass:
+45 31 c0                               # 0139  xor    r8d,r8d
+45 31 c9                               # 013c  xor    r9d,r9d
+41 ba ff ff ff ff                      # 013f  mov    r10d,0xffffffff
+
+# scan:
+4d 39 e8                               # 0145  cmp    r8,r13
+0f 83 eb 00 00 00                      # 0148  jae    189 <finish_pass>
+43 0f b6 04 04                         # 014e  movzx  eax,BYTE PTR [r12+r8*1]
+49 ff c0                               # 0153  inc    r8
+3c 23                                  # 0156  cmp    al,0x23
+74 5e                                  # 0158  je     108 <comment>
+3c 20                                  # 015a  cmp    al,0x20
+74 e7                                  # 015c  je     95 <scan>
+3c 09                                  # 015e  cmp    al,0x9
+74 e3                                  # 0160  je     95 <scan>
+3c 0a                                  # 0162  cmp    al,0xa
+74 df                                  # 0164  je     95 <scan>
+3c 0d                                  # 0166  cmp    al,0xd
+74 db                                  # 0168  je     95 <scan>
+3c 3a                                  # 016a  cmp    al,0x3a
+74 68                                  # 016c  je     126 <symbol>
+3c 40                                  # 016e  cmp    al,0x40
+74 64                                  # 0170  je     126 <symbol>
+3c 30                                  # 0172  cmp    al,0x30
+0f 82 0b 01 00 00                      # 0174  jb     1d5 <input_error>
+3c 39                                  # 017a  cmp    al,0x39
+76 16                                  # 017c  jbe    e4 <digit>
+0c 20                                  # 017e  or     al,0x20
+3c 61                                  # 0180  cmp    al,0x61
+0f 82 fd 00 00 00                      # 0182  jb     1d5 <input_error>
+3c 66                                  # 0188  cmp    al,0x66
+0f 87 f5 00 00 00                      # 018a  ja     1d5 <input_error>
+2c 57                                  # 0190  sub    al,0x57
+eb 02                                  # 0192  jmp    e6 <nibble>
+
+# digit:
+2c 30                                  # 0194  sub    al,0x30
+
+# nibble:
+41 83 fa ff                            # 0196  cmp    r10d,0xffffffff
+75 0a                                  # 019a  jne    f6 <pair>
+44 0f b6 d0                            # 019c  movzx  r10d,al
+41 c1 e2 04                            # 01a0  shl    r10d,0x4
+eb 9f                                  # 01a4  jmp    95 <scan>
+
+# pair:
+44 08 d0                               # 01a6  or     al,r10b
+43 88 04 0e                            # 01a9  mov    BYTE PTR [r14+r9*1],al
+49 ff c1                               # 01ad  inc    r9
+41 ba ff ff ff ff                      # 01b0  mov    r10d,0xffffffff
+eb 8d                                  # 01b6  jmp    95 <scan>
+
+# comment:
+4d 39 e8                               # 01b8  cmp    r8,r13
+73 7c                                  # 01bb  jae    189 <finish_pass>
+43 8a 04 04                            # 01bd  mov    al,BYTE PTR [r12+r8*1]
+49 ff c0                               # 01c1  inc    r8
+3c 0a                                  # 01c4  cmp    al,0xa
+0f 84 79 ff ff ff                      # 01c6  je     95 <scan>
+3c 0d                                  # 01cc  cmp    al,0xd
+0f 84 71 ff ff ff                      # 01ce  je     95 <scan>
+eb e2                                  # 01d4  jmp    108 <comment>
+
+# symbol:
+41 83 fa ff                            # 01d6  cmp    r10d,0xffffffff
+0f 85 a5 00 00 00                      # 01da  jne    1d5 <input_error>
+4d 39 e8                               # 01e0  cmp    r8,r13
+0f 83 9c 00 00 00                      # 01e3  jae    1d5 <input_error>
+43 0f b6 0c 04                         # 01e9  movzx  ecx,BYTE PTR [r12+r8*1]
+49 ff c0                               # 01ee  inc    r8
+83 e9 41                               # 01f1  sub    ecx,0x41
+83 f9 19                               # 01f4  cmp    ecx,0x19
+0f 87 88 00 00 00                      # 01f7  ja     1d5 <input_error>
+3c 40                                  # 01fd  cmp    al,0x40
+74 18                                  # 01ff  je     169 <reference>
+85 db                                  # 0201  test   ebx,ebx
+0f 85 3c ff ff ff                      # 0203  jne    95 <scan>
+41 83 3c 8f ff                         # 0209  cmp    DWORD PTR [r15+rcx*4],0xffffffff
+75 75                                  # 020e  jne    1d5 <input_error>
+45 89 0c 8f                            # 0210  mov    DWORD PTR [r15+rcx*4],r9d
+e9 2c ff ff ff                         # 0214  jmp    95 <scan>
+
+# reference:
+85 db                                  # 0219  test   ebx,ebx
+74 13                                  # 021b  je     180 <reserve>
+41 8b 04 8f                            # 021d  mov    eax,DWORD PTR [r15+rcx*4]
+83 f8 ff                               # 0221  cmp    eax,0xffffffff
+74 5f                                  # 0224  je     1d5 <input_error>
+44 29 c8                               # 0226  sub    eax,r9d
+83 e8 04                               # 0229  sub    eax,0x4
+43 89 04 0e                            # 022c  mov    DWORD PTR [r14+r9*1],eax
+
+# reserve:
+49 83 c1 04                            # 0230  add    r9,0x4
+e9 0c ff ff ff                         # 0234  jmp    95 <scan>
+
+# finish_pass:
+41 83 fa ff                            # 0239  cmp    r10d,0xffffffff
+75 46                                  # 023d  jne    1d5 <input_error>
+85 db                                  # 023f  test   ebx,ebx
+75 07                                  # 0241  jne    19a <write_begin>
+ff c3                                  # 0243  inc    ebx
+e9 ef fe ff ff                         # 0245  jmp    89 <new_pass>
+
+# write_begin:
+4d 89 f4                               # 024a  mov    r12,r14
+4d 89 cd                               # 024d  mov    r13,r9
+
+# write_more:
+4d 85 ed                               # 0250  test   r13,r13
+74 25                                  # 0253  je     1ca <success>
+b8 01 00 00 00                         # 0255  mov    eax,0x1
+bf 01 00 00 00                         # 025a  mov    edi,0x1
+4c 89 e6                               # 025f  mov    rsi,r12
+4c 89 ea                               # 0262  mov    rdx,r13
+0f 05                                  # 0265  syscall
+48 83 f8 fc                            # 0267  cmp    rax,0xfffffffffffffffc
+74 e3                                  # 026b  je     1a0 <write_more>
+48 85 c0                               # 026d  test   rax,rax
+7e 0c                                  # 0270  jle    1ce <io_error>
+49 01 c4                               # 0272  add    r12,rax
+49 29 c5                               # 0275  sub    r13,rax
+eb d6                                  # 0278  jmp    1a0 <write_more>
+
+# success:
+31 ff                                  # 027a  xor    edi,edi
+eb 0c                                  # 027c  jmp    1da <exit>
+
+# io_error:
+bf 01 00 00 00                         # 027e  mov    edi,0x1
+eb 05                                  # 0283  jmp    1da <exit>
+
+# input_error:
+bf 02 00 00 00                         # 0285  mov    edi,0x2
+
+# exit:
+b8 3c 00 00 00                         # 028a  mov    eax,0x3c
+0f 05                                  # 028f  syscall
