@@ -126,7 +126,11 @@ nesting have separate bounded recursion checks (48 depth increments).
 The parser accepts up to 16,384 token records including the final EOF,
 and a pool of up to 65,536 bytes. It checks record extents, ordering,
 positions, unsigned bounds, EOF placement, keyword IDs, and string-pool
-ranges before interpreting the tokens.
+ranges before interpreting the tokens. Fixed-width tokens must have
+the correct source width. Gaps between records must permit the reported
+line and byte-column changes, and decoded string lengths must fit the
+escape encoding. These checks reject structurally impossible streams;
+they do not authenticate the tokens against the original source.
 
 The parser checks syntax only, including draft grammar forms that
 dilocc0 does not compile (for instance generic type syntax). DLT1 does
@@ -135,5 +139,5 @@ check types or permissions, or construct an AST with identifier text.
 It does not generate executable code. The next frontend stage needs
 the original source alongside its tokens or a revised container.
 
-Native Linux x86-64 binary: 22,959 bytes; SHA-256
-`d40aed046fdf2539a03936a1a5ce02b531ef8dc538106faa013d95303c6cb472`.
+Native Linux x86-64 binary: 24,835 bytes; SHA-256
+`8a581eb6f19765d1bacdce3f898b4932e63aa0e67d5cb52ae977627bcf4a0050`.

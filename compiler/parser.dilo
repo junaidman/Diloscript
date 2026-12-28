@@ -29,6 +29,30 @@ routine field(t of text, p of i64, f of i64) returns i64
     give word(t,16+p*32+f);
 end
 
+// Exact source widths of reserved words and fixed punctuation.
+routine keyword_width(aux of i64) returns i64
+    when aux == 1 then give 6; end
+    when aux == 2 then give 7; end
+    when aux == 3 then give 5; end
+    when aux == 4 then give 2; end
+    when aux == 5 then give 7; end
+    when aux == 11 then give 9; end
+    when aux == 12 then give 5; end
+    when aux == 13 then give 2; end
+    when aux == 14 then give 3; end
+    when aux == 15 then give 3; end
+    when aux == 17 then give 5; end
+    give 4;
+end
+
+routine punct_width(k of i64) returns i64
+    when k == 11 then give 2; end
+    when k == 12 then give 2; end
+    when k == 14 then give 2; end
+    when k == 16 then give 2; end
+    give 1;
+end
+
 // Validate the wire format before any parser routine indexes it.
 // Original spelling is not present in DLT1, so source authenticity
 // and identifier/type checking belong to a later compiler stage.
@@ -63,8 +87,13 @@ routine valid(t of text) returns bool
         when line > off+1 then give false; end
         when col < 1 then give false; end
         when col > off+1 then give false; end
+        // Tokens cannot cross a physical line. The skipped bytes must
+        // account for both the line advance and the new byte column.
+        bind gap of i64 = off-prev_end;
         when line == prev_line then
-            when col < prev_col then give false; end
+            when col != prev_col+gap then give false; end
+        otherwise
+            when line-prev_line+col-1 > gap then give false; end
         end
         when k == 0 then
             when p != n-1 then give false; end
@@ -78,8 +107,12 @@ routine valid(t of text) returns bool
         end
         when k == 2 then
             when aux > 17 then give false; end
+            when len != keyword_width(aux) then give false; end
         otherwise
             when aux != 0 then give false; end
+        end
+        when k >= 5 then
+            when len != punct_width(k) then give false; end
         end
         when k == 3 then
             when hi > 2147483648 then give false; end
@@ -90,6 +123,7 @@ routine valid(t of text) returns bool
             when k == 4 then
                 when len < 2 then give false; end
                 when hi > len-2 then give false; end
+                when hi*2 < len-2 then give false; end
                 when lo != used then give false; end
                 used = used + hi;
                 when used > pool then give false; end

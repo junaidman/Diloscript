@@ -154,6 +154,31 @@ record 9 28 65536
 record 13 28 2147483649
 record 16 0 1
 
+# A canonical DLT1 stream must describe possible source positions and widths.
+record 0 16 1
+record 1 8 5
+record 1 12 4
+record 15 16 2
+record 16 4 2
+record 16 8 50
+record 16 12 49
+
+printf 'unit x; entry m returns i32 give 1   ==   2; end' > "$tmp/source"
+lex
+cp "$tmp/tokens" "$tmp/good"
+record 9 16 1
+record 9 16 3
+printf 'unit x; entry m returns i32 f("x"    ); end' > "$tmp/source"
+lex
+cp "$tmp/tokens" "$tmp/good"
+record 9 16 5
+
+# Tabs are byte columns; comments and CR/LF/CRLF can separate tokens.
+printf ' // head\r\nunit\t x; // comment\rentry m returns i32\n give 0; end\r\n' > "$tmp/source"
+ok
+printf 'unit x; entry m returns i32 f("\\n\\t\\\\"); end' > "$tmp/source"
+ok
+
 # Bounded recursion, even with well-formed hostile input.
 printf 'unit x; entry m returns i32 give ' > "$tmp/source"
 i=0
