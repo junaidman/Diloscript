@@ -2,7 +2,7 @@
   <img src="assets/diloscript.png" width="510" alt="Diloscript">
 </p>
 
-<h1 align="center">Diloscript by Dilobra</h1>
+<h1 align="center">Diloscript by NURATIX</h1>
 
 Diloscript is an experimental, statically typed programming language. We're working on the language specification and an independent native compiler. The long-term goal is to build the compiler in Diloscript itself.
 
@@ -41,4 +41,15 @@ Memory management, the type system and access control are being designed alongsi
 
 If a rule looks inconsistent or a feature has a better design, open an [issue](https://github.com/junaidman/Diloscript/issues) or start a [discussion](https://github.com/junaidman/Diloscript/discussions). See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
-Diloscript is maintained under [Dilobra](https://github.com/junaidman/dilobra) and distributed under the [MIT License](LICENSE).
+## License
+
+Diloscript is free, open-source software distributed under the [MIT License](LICENSE). You may use it for personal, educational or commercial projects, modify it, distribute it and sell software built with it without seeking prior permission or paying a licensing fee. Retain the copyright and license notices when redistributing copies or substantial portions of Diloscript itself.
+
+---
+
+<p align="center">
+  <a href="https://www.nuratix.com/">
+    <img src="assets/nuratix-logo.svg" width="140" alt="NURATIX">
+  </a>
+</p>
+<p align="center"><strong>Diloscript by NURATIX</strong><br>A product of <a href="https://www.nuratix.com/">NURATIX</a>.</p>
