@@ -6,4 +6,4 @@ Use [Discussions](https://github.com/junaidman/Diloscript/discussions) for langu
 
 For a pull request, work on a focused branch. If you change the grammar, update the corresponding example and include an input that should be rejected. For compiler changes, include a regression test and state the target and build command you tested. Keep measured results separate from proposed features.
 
-Do not include credentials, real browsing history or code you do not have permission to share. Contributions are covered by the [MIT License](LICENSE).
+Do not include credentials, real browsing history or code you do not have permission to share. Contributions submitted for inclusion in Diloscript are licensed under the [Apache License, Version 2.0](LICENSE), unless explicitly stated otherwise. Preserve applicable copyright and attribution notices.

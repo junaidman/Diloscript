@@ -43,7 +43,9 @@ If a rule looks inconsistent or a feature has a better design, open an [issue](h
 
 ## License
 
-Diloscript is free, open-source software distributed under the [MIT License](LICENSE). You may use it for personal, educational or commercial projects, modify it, distribute it and sell software built with it without seeking prior permission or paying a licensing fee. Retain the copyright and license notices when redistributing copies or substantial portions of Diloscript itself.
+Diloscript is free, open-source software distributed under the [Apache License, Version 2.0](LICENSE). You may use, modify and distribute it for personal, educational or commercial purposes without seeking prior permission or paying a licensing fee, subject to the license terms. The license includes an express patent grant. Preserve applicable copyright, license and [NOTICE](NOTICE) attribution when redistributing Diloscript, and identify modified files.
+
+The license does not grant permission to use NURATIX trademarks or imply endorsement. Earlier versions released under the MIT License retain their original terms; the [previous MIT notice](licenses/MIT-previous.txt) is preserved.
 
 ---
 
