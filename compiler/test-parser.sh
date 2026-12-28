@@ -179,6 +179,40 @@ ok
 printf 'unit x; entry m returns i32 f("\\n\\t\\\\"); end' > "$tmp/source"
 ok
 
+# Check literal values against the raw source width, not just pool bounds.
+source_ok 'unit x; entry m returns i32 give 00009223372036854775808; end'
+source_ok 'unit x; entry m returns i32 give 9223372036854775807; end'
+source_ok 'unit x; entry m returns i32 give 00000000; end'
+source_ok 'unit x; entry m returns i32 f("", "ok", "\n", "\r", "\t", "\\", "\""); end'
+printf 'unit x; entry m returns i32 f("\177\377"); end' > "$tmp/source"
+ok
+
+printf 'unit x; entry m returns i32 give 1; end' > "$tmp/source"
+lex
+cp "$tmp/tokens" "$tmp/good"
+record 8 24 10
+record 8 28 1
+record 8 28 2147483648
+
+# Mutate a single decoded byte without altering any record or position.
+printf 'unit x; entry m returns i32 f("a"); end' > "$tmp/source"
+lex
+cp "$tmp/tokens" "$tmp/good"
+pool_off=$(($(wc -c < "$tmp/good")-1))
+for octal in 000 001 010 011 012 013 014 015 037 042 134; do
+    cp "$tmp/good" "$tmp/tokens"
+    printf "\\$octal" | dd of="$tmp/tokens" bs=1 seek="$pool_off" conv=notrunc 2>/dev/null
+    reject "invalid DLT1 stream"
+done
+
+# Escaped bytes must consume two bytes in the source.
+printf '%s' 'unit x; entry m returns i32 f("\n"); end' > "$tmp/source"
+lex
+cp "$tmp/tokens" "$tmp/good"
+cp "$tmp/good" "$tmp/tokens"
+printf a | dd of="$tmp/tokens" bs=1 seek="$(($(wc -c < "$tmp/good")-1))" conv=notrunc 2>/dev/null
+reject "invalid DLT1 stream"
+
 # Bounded recursion, even with well-formed hostile input.
 printf 'unit x; entry m returns i32 give ' > "$tmp/source"
 i=0

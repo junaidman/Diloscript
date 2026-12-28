@@ -53,6 +53,41 @@ routine punct_width(k of i64) returns i64
     give 1;
 end
 
+// Leading zeros are legal, but the magnitude must fit the digit count.
+routine integer_width(lo of i64, hi of i64) returns i64
+    when hi == 2147483648 then give 19; end
+    vary value of i64 = hi*4294967296+lo;
+    vary digits of i64 = 1;
+    while value >= 10 do
+        value = value/10;
+        digits = digits+1;
+    end
+    give digits;
+end
+
+// Validate decoded bytes and recover the exact quoted source width.
+routine string_width(t of text, start of i64, length of i64) returns i64
+    vary p of i64 = 0;
+    vary width of i64 = 2;
+    while p < length do
+        bind ch of i32 = text.byte_at(t,start+p);
+        width = width+1;
+        when ch < 32 then
+            when ch != 9 then
+                when ch != 10 then
+                    when ch != 13 then give -1; end
+                end
+            end
+            width = width+1;
+        otherwise
+            when ch == 34 then width = width+1; end
+            when ch == 92 then width = width+1; end
+        end
+        p = p+1;
+    end
+    give width;
+end
+
 // Validate the wire format before any parser routine indexes it.
 // Original spelling is not present in DLT1, so source authenticity
 // and identifier/type checking belong to a later compiler stage.
@@ -119,6 +154,7 @@ routine valid(t of text) returns bool
             when hi == 2147483648 then
                 when lo != 0 then give false; end
             end
+            when len < integer_width(lo,hi) then give false; end
         otherwise
             when k == 4 then
                 when len < 2 then give false; end
@@ -127,6 +163,7 @@ routine valid(t of text) returns bool
                 when lo != used then give false; end
                 used = used + hi;
                 when used > pool then give false; end
+                when len != string_width(t,16+n*32+lo,hi) then give false; end
             otherwise
                 when lo != 0 then give false; end
                 when hi != 0 then give false; end
