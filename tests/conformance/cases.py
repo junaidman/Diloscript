@@ -91,6 +91,21 @@ give 0;""", OUT), stdout=b"before", status=code)
         yield Case(f"precedence-{name}", program(f"when {condition} then give 42; end give 99;"),
                    status=42)
 
+    # Each grouped control must agree with the ungrouped comparison.
+    # Use distinct outcomes so a constant Boolean result cannot pass.
+    for name, lhs, op, rhs, expected in (
+        ("le", "true", "==", "-4 <= -4", True),
+        ("gt", "true", "==", "-4 > -3", False),
+        ("ge", "false", "!=", "-5 >= -4", False),
+        ("negated-sum", "false", "!=", "-(1 + 2) < 0", True),
+        ("i64-min", "true", "==", "-9223372036854775808 < -1", True),
+    ):
+        for suffix, operand in (("", rhs), ("-grouped", f"({rhs})")):
+            condition = f"{lhs} {op} {operand}"
+            yield Case(f"precedence-rhs-{name}{suffix}",
+                       program(f"when {condition} then give 42; end give 99;"),
+                       status=42 if expected else 99)
+
 
 def calls_and_scopes():
     yield Case("recursive-live-frames", """\
@@ -375,6 +390,14 @@ def malformed():
                   "5:1", "unexpected trailing token")
     yield invalid("syntax-library", "unit c;\nroutine f(a of i32) returns i32 give a; end\n",
                   "3:1", "missing entry point")
+    for name, body, position in (
+        ("identifier-utf8", "give café;".encode(), "3:9"),
+        ("isolated-80", b"give \x80;", "3:6"),
+        ("after-integer", b"give 17\xff;", "3:8"),
+        ("after-crlf", b"// comment\r\n\t\xbf", "4:2"),
+    ):
+        source = program("BAD").encode().replace(b"BAD", body)
+        yield invalid(f"syntax-{name}", source, position, "unexpected character")
     for name, body, position, message in (
         ("nul", "give \x00;", "3:6", "unexpected character"),
         ("non-ascii", "give é;", "3:6", "unexpected character"),
@@ -394,6 +417,12 @@ def malformed():
          "3:10", "type mismatch: expected bool"),
         ("comparison-chain", "bind a of bool = 1 < 2 < 3;\ngive 0;",
          "3:24", "type mismatch: expected integer"),
+        ("comparison-eq-int", "when 1 < 2 == 3 then give 1; end give 0;",
+         "3:17", "type mismatch: expected bool"),
+        ("int-eq-comparison", "when 1 == 2 < 3 then give 1; end give 0;",
+         "3:17", "type mismatch"),
+        ("comparison-width", "bind x of i32 = 1;\nbind y of i64 = 2;\n"
+         "when false != x < y then give 1; end give 0;", "5:21", "type mismatch"),
         ("bytes-equality", "bind a of bool = bytes.alloc(0) == bytes.alloc(0);\ngive 0;",
          "3:33", "type mismatch"),
     ):
@@ -409,12 +438,12 @@ def compiler_limits():
     yield Case("limit-source-exact", source, stdout=payload.encode())
     yield invalid("limit-source-over", source + " ", "1:1", "input exceeds 65536 bytes")
 
-    # Ten tokens surround the expression. 2041 pairs, one unary minus and
-    # one final integer give 4094 non-EOF tokens and the sum 2040.
-    chain = "1+" * 2041
-    yield Case("limit-tokens-exact", program(f"give {chain}-1;"), status=2040 % 256)
-    yield invalid("limit-tokens-over", program(f"give {chain}--1;"),
-                  "5:1", "too many tokens (max 4094)")
+    # 10 surrounding tokens + 2729 * 5 per term + 2728 plus signs = 16383.
+    # Grouping fills the token table without exhausting the code buffer.
+    chain = "+".join(["((1))"] * 2729)
+    yield Case("limit-tokens-exact", program(f"give {chain};"), status=2729 % 256)
+    yield invalid("limit-tokens-over", program(f"give -{chain};"),
+                  "5:1", "too many tokens, max 16383")
 
     ident = "x" * 47
     yield Case("limit-name-exact", program(

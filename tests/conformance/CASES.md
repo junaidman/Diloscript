@@ -14,7 +14,7 @@ python3 tests/conformance/run.py --case limit-code-exact
 
 ## Coverage
 
-The 145 curated cases include 87 programs expected to compile and 58 expected
+The 162 curated cases include 97 programs expected to compile and 65 expected
 rejections. The totals exclude generated programs and Linux fault injection.
 Each diagnostic includes the exact location, message and newline. The stage0
 notes define error categories and exit codes. Where wording and positions are
@@ -22,12 +22,12 @@ unspecified, the tests pin existing diagnostics for regression review.
 
 | Cases | Count | What a failure can reveal |
 | --- | ---: | --- |
-| `wrap-*`, `signed-*`, `compare-*`, `trap-*`, `literal-*`, `exit-*`, `precedence-*` | 38 | Width loss, wrong signed comparisons, incorrect truncation or remainder, rejected minima, wrong precedence, missing traps or output after a trap |
+| `wrap-*`, `signed-*`, `compare-*`, `trap-*`, `literal-*`, `exit-*`, `precedence-*` | 48 | Width loss, wrong signed comparisons, incorrect truncation or remainder, rejected minima, wrong precedence, missing traps or output after a trap |
 | `recursive-*`, `mutual-*`, `arguments-*`, `loop-*`, `call-*`, `parameter-*`, `scope-*` | 19 | Frame corruption, reordered arguments, stack growth across calls, improper name reuse, branch leakage or missing returns |
 | `text-*`, `stdin-*` | 15 | Incorrect byte lengths, escape or line handling, pointer equality instead of byte equality, broken views, overflow reads or mixed output streams |
 | `bytes-*` | 24 | Lost aliases, writes through frozen aliases, incorrect little-endian patches, reading unwritten capacity, incorrect alignment or budget exhaustion |
 | `access-*` | 7 | Using a missing or unsupported capability, accepting a duplicate grant, or writing a buffer before freezing it |
-| `syntax-*` | 19 | Invalid raw bytes, malformed tokens, delimiters, expressions, program structure and type errors |
+| `syntax-*` | 26 | Invalid raw bytes, malformed tokens, delimiters, expressions, program structure and type errors |
 | `limit-*` | 23 | Source, token, identifier, symbol, stack-frame, nesting, relocation and code limits |
 
 The signed division oracle computes quotient and remainder on positive
@@ -52,8 +52,12 @@ eight-argument programs in the `arguments-*` group supply the positive control.
 - The 65,536-byte source packs the unused space into a literal and checks every
   output byte. Source syntax consumes some space, so it cannot independently
   fill the entire 65,536-byte decoded-string pool or read-only data buffer.
-- The 4,094-token expression becomes 4,095 with one extra unary operator.
-  Grouping contributes two depth levels per pair of parentheses, while a
+- The token fixture joins 2,729 copies of `((1))` with 2,728 plus signs.
+  Including the ten surrounding tokens gives 16,383 non-EOF tokens,
+  leaving one slot for EOF. It executes with status `2729 % 256`.
+  One unary minus takes the count to 16,384 and must fail at EOF.
+  Grouping keeps the emitted code below the independent 131,072-byte cap.
+- Grouping contributes two depth levels per pair of parentheses, while a
   nested block contributes one. Both use the shared 64-level budget.
 - The frame case accounts for the two scalar parameters alongside 31 text
   locals. The next scalar exceeds 512 bytes well before reaching 64 names.
@@ -69,4 +73,4 @@ eight-argument programs in the `arguments-*` group supply the positive control.
 - A full 1 MiB stdin read followed by another read at EOF must preserve the
   first read's contents. With one extra input byte the first read must exit 6.
 
-See [the separate compiler findings](DEFECTS.md) for the failing inputs and controls.
+See [the separate compiler findings](DEFECTS.md) for the original failures, controls and verified fixes.

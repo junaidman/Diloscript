@@ -9,10 +9,10 @@ stage and each generated program runs as a native executable.
 python3 tests/conformance/run.py --existing
 ```
 
-This runs the repository's bootstrap, compiler, lexer and parser shell tests,
+This runs the repository's bootstrap, compiler, lexer, parser and AST shell tests,
 then the new suite. Omit `--existing` to run just the new suite, including its
 own bootstrap. The shell scripts use their usual POSIX tools. The runner
-exits nonzero on any failure, including [the open findings](DEFECTS.md).
+exits nonzero on any failure. See the [review resolutions](DEFECTS.md).
 Subsequent cases still run after a case fails.
 
 ## Reproduce a run
@@ -24,10 +24,10 @@ python3 tests/conformance/run.py --case precedence-rhs-positive
 python3 tests/conformance/run.py --seed 0xd110cc0 --iterations 256 --case random-i64-0200
 ```
 
-The default seed is `0xd110cc0`. There are 145 [curated cases](CASES.md),
+The default seed is `0xd110cc0`. There are 162 [curated cases](CASES.md),
 five Linux resource and I/O cases, and five cases per generated round.
-The default 32 rounds give 310 cases. The 256-round stress run includes
-all default cases and gives 1,430. Each case counts once regardless of
+The default 32 rounds give 327 cases. The 256-round stress run includes
+all default cases and gives 1,447. Each case counts once regardless of
 the number of compilations, expressions or assertions. The existing shell
 scripts report their own check counts separately.
 

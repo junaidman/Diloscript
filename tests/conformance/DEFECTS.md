@@ -1,4 +1,52 @@
-# Compiler findings for review
+# Stage0 review resolutions
+
+## Verification against `bc700e5`
+
+Rebuilding the merged baseline from `hex0.elf` reproduced six failures
+with `python3 tests/conformance/run.py --iterations 0` (144/150 passed).
+Five were the compiler defects in the [original review](#original-review).
+The sixth was a stale test after the AST milestone raised the token limit.
+
+| Cases | Resolution and verification |
+| --- | --- |
+| `precedence-rhs-positive`, `precedence-rhs-negative` | `parse_cmp` clears a Boolean result hint before parsing its first sum on either side of equality. Integer width hints remain intact. `parse_eq` compares the completed types. Both saved programs now exit 42 with empty streams, as do their grouped controls. |
+| `syntax-non-ascii` | `lex_loop` uses unsigned `jbe` for the upper digit bound, matching `lex_int`. The saved UTF-8 input exits 2 with `3:6: error: unexpected character` and empty stdout. |
+| `compiler-read-failure`, `compiler-mmap-failure` | `die_io` supplies the only prefix. Its two callers pass 11-byte message bodies. Closed stdin and a 256 KiB data limit each give exit 1, empty stdout and exactly one newline-terminated message. Stage0 now maps 1 MiB. |
+| `limit-tokens-over` | The original 4,095-token input compiled successfully at the merged baseline. The [updated pair](CASES.md#limits-and-controls) fills the current table and adds one token. The 16,383-token program exits 169. The 16,384-token input exits 2 with `5:1: error: too many tokens, max 16383` and empty stdout. |
+
+All five saved compiler failures passed unchanged via `--replay`.
+The old over-limit expectation applies only to the earlier compiler.
+Both current boundary cases passed individually. No tests are marked
+as expected failures.
+
+### Full verification
+
+```sh
+python3 tests/conformance/run.py --existing --iterations 256
+```
+
+Tested on native Linux 6.1.158+ x86-64 with 4 KiB pages, CPython 3.13.18
+and seed `0xd110cc0`. The rebuilt `dilocc0` is 16,090 bytes with SHA-256
+`594e3afb10a5ecec8f4d53d201d4ebfddd71f47f651d75d6fb64e9bb51a0d0b9`.
+
+| Suite | Passed | Failed |
+| --- | ---: | ---: |
+| Seed and assemblers | 513 | 0 |
+| dilocc0 | 308 | 0 |
+| Lexer, parser and AST | 35 + 104 + 118 | 0 |
+| Curated programs | 162 | 0 |
+| Linux resource and I/O | 5 | 0 |
+| Generated cases, 256 rounds | 1,280 | 0 |
+
+The ten shell suites passed 1,078 checks. The conformance suite passed
+1,447 cases. Two native builds agreed byte for byte. The frontend
+binaries and the 6,030-node tree of the combined AST source matched
+the [documented checksums](../../docs/bootstrap.md#reproducible-build).
+
+## Original review
+
+The following observations and diagnostics describe the pre-AST revision.
+The commands now run the corresponding regression tests.
 
 Tested on `db53c7db17f6b9b71bd1d4bb8fa1ebf18f4ff2ca`, Debian 13,
 Linux 6.18.64 x86-64, CPython 3.12.16, direct native execution.
@@ -18,12 +66,11 @@ The default run passed 305 of 310. The extended run passed 1,425 of 1,430,
 including all 1,024 generated valid programs and 256 generated invalid inputs.
 It includes the default run's cases. Both runs exited 1. All five failures
 reproduced from the saved inputs. There were no unexpected signals, timeouts
-or differing ELF files. Each failing case remains an ordinary failure.
+or differing ELF files. The runner recorded all five as ordinary failures.
 
-Run the following commands individually from the repository root. Each
-reproduces one failure and records its inputs and outputs.
+The original review ran the commands below from the repository root.
 
-## 1. Valid comparisons after equality and inequality are rejected
+### 1. Valid comparisons after equality and inequality are rejected
 
 ```sh
 python3 tests/conformance/run.py --case precedence-rhs-positive
@@ -54,7 +101,7 @@ execute successfully. In the stage0 assembly, `parse_eq` clears a Boolean
 context before the first comparison but passes the left operand's type
 to the next `parse_cmp`. This is a potential cause to review.
 
-## 2. A non-ASCII source byte produces a spurious token-limit error
+### 2. A non-ASCII source byte produces a spurious token-limit error
 
 ```sh
 python3 tests/conformance/run.py --case syntax-non-ascii
@@ -77,7 +124,7 @@ unsigned lower bound check. A high-bit byte can enter `lex_int`, whose digit
 loop uses an unsigned upper bound and can return without consuming that byte.
 This would explain repeated token insertion at the same location.
 
-## 3. Duplicate I/O error prefixes
+### 3. Duplicate I/O error prefixes
 
 ```sh
 python3 tests/conformance/run.py --case compiler-read-failure

@@ -169,6 +169,27 @@ EOF
 printf '123456789ABCDEFG' > "$tmp/expected"
 compile_and_run 0 "$tmp/expected"
 
+# Equality compares the results of two comparisons. Keep i64 context
+# for the small literal on the right of an i64 comparison or equality.
+cat > "$tmp/src.dilo" <<'EOF'
+unit precedence;
+routine check(n of i64) returns bool
+    give n == -1 == n > -2;
+end
+entry main returns i32
+    bind a of bool = 2 < 3 == 4 < 5;
+    bind b of bool = false != -2 < -1;
+    bind n of i64 = -1;
+    when not a then give 1; end
+    when not b then give 2; end
+    when true != n >= -1 then give 3; end
+    when check(n) then give 42; end
+    give 4;
+end
+EOF
+: > "$tmp/expected"
+compile_and_run 42 "$tmp/expected"
+
 # 8. Exactly 64 local variables accepted; 65th rejected.
 {
     printf 'unit vars64;\nentry main returns i32\n'
@@ -351,6 +372,13 @@ expect_err 2 'unsupported type'
 # Input size boundary: > 65,536 bytes rejected.
 head -c 65537 /dev/zero | tr '\000' ' ' > "$tmp/src.dilo"
 expect_err 2 'input exceeds 65536 bytes'
+
+# The first high-bit byte must fail at its own byte column, including
+# after a completed token. The UTF-8 literal tests below accept the same bytes.
+printf 'unit x;\r\nentry main returns i32\r\n  give caf\303\251; end' > "$tmp/src.dilo"
+expect_err 2 '3:11: error: unexpected character'
+printf 'unit x;\nentry main returns i32\n  give 9\200; end' > "$tmp/src.dilo"
+expect_err 2 '3:9: error: unexpected character'
 
 # Fill the token table without filling the code buffer. 11 + 2*8186
 # source tokens leave exactly one slot for EOF.
@@ -2117,11 +2145,13 @@ count=$((count+1))
 rc=0
 run_bin "$cc" 0>/dev/null > "$tmp/prog" 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]; [ ! -s "$tmp/prog" ]
+printf 'io error: read failed\n' > "$tmp/expected"
+cmp "$tmp/expected" "$tmp/err"
 count=$((count+1))
 rc=0
 run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 305 ]
-printf '%s/305 checks passed\n' "$count"
+[ "$count" -eq 308 ]
+printf '%s/308 checks passed\n' "$count"

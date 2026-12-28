@@ -1,6 +1,6 @@
 # dilocc0
 
-`dilocc0` is the first Diloscript compiler stage: a 16,110-byte standalone
+`dilocc0` is the first Diloscript compiler stage: a 16,090-byte standalone
 Linux x86-64 executable written in `hex4` symbolic assembly and built
 through the committed bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` ->
 `hex2` -> `hex3` -> `hex4` -> `dilocc0`). It reads `.dilo` source from
@@ -12,8 +12,8 @@ self-hosted Diloscript compiler.
 
 ## Files
 
-- `dilocc0.hex4src`: compiler source in `hex4` syntax (233 named symbols,
-  81,942 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+- `dilocc0.hex4src`: compiler source in `hex4` syntax (236 named symbols,
+  82,292 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
 - `lex_demo.dilo`: small Diloscript lexer demonstrator (reads stdin,
   tokenizes whitespace, integer runs, identifiers and punctuation using
   `while`, `text.byte_at` and `text.slice`).
@@ -22,7 +22,7 @@ self-hosted Diloscript compiler.
   write/exit code into a bounded `bytes` buffer, patches `p_filesz`,
   `p_memsz`, RIP-relative `lea rsi` and message length, freezes the
   buffer and writes the runnable binary to stdout).
-- `test-dilocc0.sh`: 305 end-to-end shell checks (supports optional
+- `test-dilocc0.sh`: 308 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
@@ -78,7 +78,9 @@ Generated executables have a 232-byte ELF64 header with:
 Exit codes of `dilocc0`:
 
 - `0`: compilation succeeded; ELF64 written to stdout.
-- `1`: `mmap`, `read` or `write` error (`EINTR` retried).
+- `1`: `mmap`, `read` or `write` error (`EINTR` retried). A failed compiler
+  mapping or read writes one newline-terminated diagnostic to stderr
+  (`io error: mmap failed` or `io error: read failed`) and no ELF bytes.
 - `2`: compile error; writes `line:col: error: <message>` to stderr and
   writes nothing to stdout.
 
@@ -92,6 +94,9 @@ signed range enforced by the parser), single-line double-quoted string
 literals (`\\`, `\"`, `\n`, `\r`, `\t`), `//` line comments, LF/CR/CRLF
 line endings, punctuation, and the arithmetic/comparison operators
 defined in [grammar/diloscript.ebnf](../../grammar/diloscript.ebnf).
+Outside strings and line comments, a byte above `0x7f` fails at its
+one-based byte column with `unexpected character`. The digit check uses
+unsigned bounds in both the dispatch and integer loops.
 Unexpected characters (including lone `!`, control bytes inside strings,
 and NUL bytes outside comments), malformed integers (`12abc`), overflow
 above the target signed range, invalid escapes and unterminated strings
@@ -234,6 +239,11 @@ Supported program structure:
     left-associative; both operands must have the same integer type).
   - Signed comparisons `<`, `<=`, `>`, `>=` (two matching `i32` or `i64`
     operands, returning `bool`; rejected for `text` and `bool`).
+  - Ordering comparisons bind more tightly than equality. Both sides
+    of `==` and `!=` are complete comparisons. A Boolean result context
+    permits integer operands inside either comparison. For example,
+    `false != -2 < -1` means `false != (-2 < -1)`. A contextual integer
+    width still applies to literals, and `1 < 2 == 3` is a type error.
   - Equality `==`, `!=` (two matching `i32`, `i64`, `bool` or `text`
     operands, returning `bool`; `text` equality compares length and raw
     bytes rather than pointer addresses; `1 == 2 == 3` and `"a" == "b"
@@ -347,7 +357,7 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-31dffe0f032ddcce4aff663a7d3b47fe495727d21fff0e4c3ab035903b7fd593  dilocc0
+594e3afb10a5ecec8f4d53d201d4ebfddd71f47f651d75d6fb64e9bb51a0d0b9  dilocc0
 c1730f198707b95ccd4fc9292ed37ead4ec51f76684d9d2caefffd949cadf9d9  hello (from examples/hello.dilo)
 9de2827967a882ebd54cc02c2a9718b34169dc71c610db0aa0b5458a0ded6f92  square (from examples/square.dilo)
 b6d45de6c6d78a9b379ba74fb24350524c38ca5b0b8c7206af0ed52b120cd0b5  lex_demo (from bootstrap/dilocc0/lex_demo.dilo)

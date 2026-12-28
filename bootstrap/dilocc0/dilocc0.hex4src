@@ -5,7 +5,7 @@
 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00 # 0030
 01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 # 0040
 00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 # 0050
-ee 3e 00 00 00 00 00 00 ee 3e 00 00 00 00 00 00 # 0060
+da 3e 00 00 00 00 00 00 da 3e 00 00 00 00 00 00 # 0060
 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00 # 0070
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0090
@@ -28,7 +28,7 @@ SYSCALL # 00d1
 48 85 c0 # 00d3
 !JGE @{mmap_ok} # 00d6
 !LEA RSI, @{e_io_mmap} # 00dc
-MOV EDX, 21 # 00e3
+MOV EDX, 11 # 00e3
 !JMP @{die_io} # 00e8
 :{mmap_ok}
 49 89 c4 # 00ed r12 = arena
@@ -46,7 +46,7 @@ SYSCALL # 010b
 48 85 c0 # 0117
 !JGE @{read_nonneg} # 011a
 !LEA RSI, @{e_io_read} # 0120
-MOV EDX, 21 # 0127
+MOV EDX, 11 # 0127
 !JMP @{die_io} # 012c
 :{read_nonneg}
 !JZ @{read_done} # 0131
@@ -254,7 +254,7 @@ MOV EAX, 1 # 0360
 3c 30 # 039d
 72 08 # 039f
 3c 39 # 03a1
-!JLE @{lex_int} # 03a3
+0f 86 @{lex_int} # 03a3 jbe: unsigned '0'..'9', as in lex_int
 !CALL @{is_id_start} # 03a9
 85 d2 # 03ae
 !JNZ @{lex_ident} # 03b0
@@ -1180,84 +1180,87 @@ RET # 0fdb
 !POP RAX # 0fee
 RET # 0fef
 :{parse_eq}
-83 ff 02 # 0ff0
-75 02 # 0ff3
-31 ff # 0ff5 edi = 0
-!CALL @{parse_cmp} # 0ff7
+!CALL @{parse_cmp} # 0ff0
 :{pe_loop}
-!PUSH RAX # 0ffc lhs_type
-!CALL @{peek_tok} # 0ffd
-8b 08 # 1002
-83 f9 0b # 1004
-74 07 # 1007
-83 f9 0c # 1009
-74 09 # 100c
-!POP RAX # 100e
-RET # 100f
-ba 94 00 00 00 # 1010 sete
-eb 05 # 1015
-ba 95 00 00 00 # 1017 setne
-!POP RCX # 101c lhs_type (i32, i64, bool, or text valid for ==/!=; reject bytes)
-83 f9 06 # 101d
-75 11 # 1020
-!LEA RSI, @{e_t_mismatch} # 1022
-MOV EDX, 13 # 1029
-!JMP @{die} # 102e
-!PUSH RCX # 1033
-!PUSH RDX # 1034 setcc opcode
-!CALL @{adv_tok} # 1035
-!CALL @{emit_tmppush} # 103a
-48 8b 7c 24 08 # 103f edi = lhs_type
-!CALL @{parse_cmp} # 1044 rhs_type
-48 8b 4c 24 08 # 1049 lhs_type
-39 c8 # 104e rhs_type == lhs_type?
-74 11 # 1050
-!LEA RSI, @{e_t_mismatch} # 1052
-MOV EDX, 13 # 1059
-!JMP @{die} # 105e
-!CALL @{emit_tmppop} # 1063
-!POP RDX # 1068 setcc
-!POP RCX # 1069 lhs_type
-83 f9 04 # 106a
-75 32 # 106d
-!PUSH RDX # 106f
-!LEA RSI, @{text_eq_tmpl} # 1070
-MOV ECX, 42 # 1077
-!CALL @{emit_bytes} # 107c
-!POP RDX # 1081
-81 fa 95 00 00 00 # 1082 != ?
-75 5b # 1088
-b0 83 # 108a xor eax, 1
+!PUSH RAX # 0ff5 lhs_type
+!CALL @{peek_tok} # 0ff6
+8b 08 # 0ffb
+83 f9 0b # 0ffd
+74 07 # 1000
+83 f9 0c # 1002
+74 09 # 1005
+!POP RAX # 1007
+RET # 1008
+ba 94 00 00 00 # 1009 sete
+eb 05 # 100e
+ba 95 00 00 00 # 1010 setne
+!POP RCX # 1015 lhs_type (i32, i64, bool, or text valid for ==/!=; reject bytes)
+83 f9 06 # 1016
+!JZ @{pe_mismatch} # 1019
+!PUSH RCX # 101f
+!PUSH RDX # 1020 setcc opcode
+!CALL @{adv_tok} # 1021
+!CALL @{emit_tmppush} # 1026
+48 8b 7c 24 08 # 102b edi = lhs_type
+!CALL @{parse_cmp} # 1030 rhs_type
+48 8b 4c 24 08 # 1035 lhs_type
+39 c8 # 103a rhs_type == lhs_type?
+!JZ @{pe_matched} # 103c
+83 f9 02 # 1042 bool lhs requires a bool result from the entire comparison
+!JZ @{expected_bool} # 1045
+:{pe_mismatch}
+!LEA RSI, @{e_t_mismatch} # 104b
+MOV EDX, 13 # 1052
+!JMP @{die} # 1057
+:{pe_matched}
+!CALL @{emit_tmppop} # 105c
+!POP RDX # 1061 setcc
+!POP RCX # 1062 lhs_type
+83 f9 04 # 1063
+75 32 # 1066
+!PUSH RDX # 1068
+!LEA RSI, @{text_eq_tmpl} # 1069
+MOV ECX, 42 # 1070
+!CALL @{emit_bytes} # 1075
+!POP RDX # 107a
+81 fa 95 00 00 00 # 107b != ?
+75 5b # 1081
+b0 83 # 1083 xor eax, 1
+!CALL @{emit_byte} # 1085
+b0 f0 # 108a
 !CALL @{emit_byte} # 108c
-b0 f0 # 1091
+b0 01 # 1091
 !CALL @{emit_byte} # 1093
-b0 01 # 1098
-!CALL @{emit_byte} # 109a
-eb 44 # 109f
-!PUSH RDX # 10a1
-83 f9 03 # 10a2
-75 07 # 10a5
-b0 48 # 10a7 cmp rcx,rax
+eb 44 # 1098
+!PUSH RDX # 109a
+83 f9 03 # 109b
+75 07 # 109e
+b0 48 # 10a0 cmp rcx,rax
+!CALL @{emit_byte} # 10a2
+b0 39 # 10a7 cmp ecx,eax
 !CALL @{emit_byte} # 10a9
-b0 39 # 10ae cmp ecx,eax
+b0 c1 # 10ae
 !CALL @{emit_byte} # 10b0
-b0 c1 # 10b5
+b0 0f # 10b5 setcc al
 !CALL @{emit_byte} # 10b7
-b0 0f # 10bc setcc al
-!CALL @{emit_byte} # 10be
-!POP RAX # 10c3
+!POP RAX # 10bc
+!CALL @{emit_byte} # 10bd
+b0 c0 # 10c2
 !CALL @{emit_byte} # 10c4
-b0 c0 # 10c9
+b0 0f # 10c9 movzx eax,al
 !CALL @{emit_byte} # 10cb
-b0 0f # 10d0 movzx eax,al
+b0 b6 # 10d0
 !CALL @{emit_byte} # 10d2
-b0 b6 # 10d7
+b0 c0 # 10d7
 !CALL @{emit_byte} # 10d9
-b0 c0 # 10de
-!CALL @{emit_byte} # 10e0
-MOV EAX, 2 # 10e5
-!JMP @{pe_loop} # 10ea
+MOV EAX, 2 # 10de
+!JMP @{pe_loop} # 10e3
+# A bool context constrains the result of a complete comparison.
+# Both sides of == and != enter here. Retain contextual integer widths.
 :{parse_cmp}
+83 ff 02 # 10e8 cmp edi, bool
+75 02 # 10eb
+31 ff # 10ed no expected operand type
 !CALL @{parse_sum} # 10ef
 :{pc_loop}
 !PUSH RAX # 10f4 lhs_type
@@ -1488,6 +1491,7 @@ MOV EDI, 2 # 13cb
 !CALL @{parse_unary} # 13d0
 83 f8 02 # 13d5
 74 11 # 13d8
+:{expected_bool}
 !LEA RSI, @{e_t_bool} # 13da
 MOV EDX, 28 # 13e1
 !JMP @{die} # 13e6
@@ -3309,10 +3313,17 @@ MOV EDI, 1 # 30ad
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 3765
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 3775
 10 00 00 00 00 00 00 00 # 3785
+# Diagnostic separators and I/O message bodies. die_io supplies the prefix.
+:{s_colon}
+3a # 378d
+:{s_err_sep}
+3a 20 65 72 72 6f 72 3a 20 # 378e
+:{s_io_pfx}
+69 6f 20 65 72 72 6f 72 3a 20 # 3797
 :{e_io_mmap}
-69 6f 20 65 72 72 6f 72 3a 20 6d 6d 61 70 20 66 61 69 6c 65 64 # 378d
+6d 6d 61 70 20 66 61 69 6c 65 64 # 37a1 mmap failed
 :{e_io_read}
-69 6f 20 65 72 72 6f 72 3a 20 72 65 61 64 20 66 61 69 6c 65 64 # 37a2
+72 65 61 64 20 66 61 69 6c 65 64 # 37ac read failed
 :{e_in_big}
 69 6e 70 75 74 20 65 78 63 65 65 64 73 20 36 35 35 33 36 20 62 79 74 65 73 # 37b7
 :{e_tok_big}
@@ -3439,55 +3450,49 @@ MOV EDI, 1 # 30ad
 74 6f 6f 20 6d 61 6e 79 20 63 61 6c 6c 20 70 61 74 63 68 65 73 20 28 6d 61 78 20 31 30 32 34 29 # 3e28
 :{e_no_entry}
 6d 69 73 73 69 6e 67 20 65 6e 74 72 79 20 70 6f 69 6e 74 # 3e48
-:{s_err_sep}
-3a 20 65 72 72 6f 72 3a 20 # 3e5b
-:{s_io_pfx}
-69 6f 20 65 72 72 6f 72 3a 20 # 3e64
-:{s_colon}
-3a # 3e6e
 :{s_nl}
-0a # 3e6f
+0a # 3e5b
 :{s_stdout}
-73 74 64 6f 75 74 # 3e70
+73 74 64 6f 75 74 # 3e5c
 :{s_write}
-77 72 69 74 65 # 3e76
+77 72 69 74 65 # 3e62
 :{s_i32}
-69 33 32 # 3e7b
+69 33 32 # 3e67
 :{s_i64}
-69 36 34 # 3e7e
+69 36 34 # 3e6a
 :{s_bool}
-62 6f 6f 6c # 3e81
+62 6f 6f 6c # 3e6d
 :{s_text}
-74 65 78 74 # 3e85
+74 65 78 74 # 3e71
 :{s_void}
-76 6f 69 64 # 3e89
+76 6f 69 64 # 3e75
 :{s_stdin}
-73 74 64 69 6e # 3e8d
+73 74 64 69 6e # 3e79
 :{s_read}
-72 65 61 64 # 3e92
+72 65 61 64 # 3e7e
 :{s_read_all}
-72 65 61 64 5f 61 6c 6c # 3e96
+72 65 61 64 5f 61 6c 6c # 3e82
 :{s_stderr}
-73 74 64 65 72 72 # 3e9e
+73 74 64 65 72 72 # 3e8a
 :{s_len}
-6c 65 6e # 3ea4
+6c 65 6e # 3e90
 :{s_byte_at}
-62 79 74 65 5f 61 74 # 3ea7
+62 79 74 65 5f 61 74 # 3e93
 :{s_slice}
-73 6c 69 63 65 # 3eae
+73 6c 69 63 65 # 3e9a
 :{s_bytes}
-62 79 74 65 73 # 3eb3
+62 79 74 65 73 # 3e9f
 :{s_alloc}
-61 6c 6c 6f 63 # 3eb8
+61 6c 6c 6f 63 # 3ea4
 :{s_cap}
-63 61 70 # 3ebd
+63 61 70 # 3ea9
 :{s_push_u8}
-70 75 73 68 5f 75 38 # 3ec0
+70 75 73 68 5f 75 38 # 3eac
 :{s_push_u32_le}
-70 75 73 68 5f 75 33 32 5f 6c 65 # 3ec7
+70 75 73 68 5f 75 33 32 5f 6c 65 # 3eb3
 :{s_push_slice}
-70 75 73 68 5f 73 6c 69 63 65 # 3ed2
+70 75 73 68 5f 73 6c 69 63 65 # 3ebe
 :{s_patch_u32_le}
-70 61 74 63 68 5f 75 33 32 5f 6c 65 # 3edc
+70 61 74 63 68 5f 75 33 32 5f 6c 65 # 3ec8
 :{s_freeze}
-66 72 65 65 7a 65 # 3ee8
+66 72 65 65 7a 65 # 3ed4

@@ -29,7 +29,7 @@ The initial host and target are Linux x86-64. ARM64 is a later target. OS-specif
 
 Only `hex0.elf` is committed; later stage binaries are rebuilt directly by the preceding stage with no external compiler, assembler, linker or runtime dependencies.
 
-[bootstrap/dilocc0](../bootstrap/dilocc0/README.md) builds on `hex4` to produce `dilocc0` (16,110 bytes), the first native compiler stage for a subset of Diloscript (`unit`, `access stdout.write;`, `access stdin.read;`, `access stderr.write;`, `routine ... returns <i32|i64|bool|text|bytes|void>`, `entry ... returns i32`, `stdout.write`/`stderr.write`, `stdin.read_all`, `text.len`/`text.byte_at`/`text.slice`, opaque bounded `bytes` buffers with irreversible `bytes.freeze`, call statements and expressions with forward/mutual/recursive calls and up to 8 typed parameters, block-scoped `bind`/`vary`, assignment, `+`/`-`/`*`/`/`/`%`/unary `-`, `==`/`!=` on matching `i32`/`i64`/`bool`/`text`, `<`/`<=`/`>`/`>=` on matching `i32`/`i64`, `true`/`false`, `not`, `when`/`then`/`otherwise`/`end`, `while`/`do`/`end`, and `give`/`give;`). It compiles unmodified `examples/hello.dilo` (336 bytes), `examples/square.dilo` (480 bytes), `bootstrap/dilocc0/lex_demo.dilo` (5,481 bytes), `bootstrap/dilocc0/elf_gen_demo.dilo` (9,652 bytes, which emits runnable Linux x86-64 ELF64 executables from stdin), and [compiler/lexer.dilo](../compiler/README.md) (25,023 bytes, the first compiler component written in Diloscript, emitting deterministic `DLT1` binary token streams). `dilocc0` itself is written in `hex4` assembly.
+[bootstrap/dilocc0](../bootstrap/dilocc0/README.md) builds on `hex4` to produce `dilocc0` (16,090 bytes), the first native compiler stage for a subset of Diloscript (`unit`, `access stdout.write;`, `access stdin.read;`, `access stderr.write;`, `routine ... returns <i32|i64|bool|text|bytes|void>`, `entry ... returns i32`, `stdout.write`/`stderr.write`, `stdin.read_all`, `text.len`/`text.byte_at`/`text.slice`, opaque bounded `bytes` buffers with irreversible `bytes.freeze`, call statements and expressions with forward/mutual/recursive calls and up to 8 typed parameters, block-scoped `bind`/`vary`, assignment, `+`/`-`/`*`/`/`/`%`/unary `-`, `==`/`!=` on matching `i32`/`i64`/`bool`/`text`, `<`/`<=`/`>`/`>=` on matching `i32`/`i64`, `true`/`false`, `not`, `when`/`then`/`otherwise`/`end`, `while`/`do`/`end`, and `give`/`give;`). It compiles unmodified `examples/hello.dilo` (336 bytes), `examples/square.dilo` (480 bytes), `bootstrap/dilocc0/lex_demo.dilo` (5,481 bytes), `bootstrap/dilocc0/elf_gen_demo.dilo` (9,652 bytes, which emits runnable Linux x86-64 ELF64 executables from stdin), and [compiler/lexer.dilo](../compiler/README.md) (25,023 bytes, the first compiler component written in Diloscript, emitting deterministic `DLT1` binary token streams). `dilocc0` itself is written in `hex4` assembly.
 
 The [syntax parser](../compiler/README.md#syntax-parser) checks DLT1.
 The [AST builder](../compiler/AST.md) reuses the same grammar and lexer
@@ -56,8 +56,18 @@ for suite in "$d"/test.sh "$d"/test-hex*.sh bootstrap/dilocc0/test-dilocc0.sh co
 done
 ```
 
-The following sizes and SHA-256 values were measured on ARM64 Termux
-with QEMU x86-64 user mode 11.1.4. All executables target Linux x86-64.
+The [conformance suite](../tests/conformance/README.md) also exercises
+real Linux resource limits and compiler I/O faults. On native Linux
+x86-64, the following command runs all ten shell suites before the
+curated, resource and generated cases.
+
+```sh
+python3 tests/conformance/run.py --existing --iterations 256
+```
+
+Two builds from the committed seed on Linux x86-64 produced identical
+files. A separate ARM64 Termux build using QEMU x86-64 user mode 11.1.4
+matched these sizes and SHA-256 values.
 
 | Binary | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -67,7 +77,7 @@ with QEMU x86-64 user mode 11.1.4. All executables target Linux x86-64.
 | `hex2` | 1,299 | `948419d0e83516a9b20db09242720fab1faf792a3727a092ece53c823e6dfade` |
 | `hex3` | 1,620 | `2e37666d5d49abd000c8f3c8c9be2fddb3108db7f22c71f0454f32752e073751` |
 | `hex4` | 2,733 | `0fb868438501702654b92124a358d7a9d930248e22e2adce542be98f4517da99` |
-| `dilocc0` | 16,110 | `31dffe0f032ddcce4aff663a7d3b47fe495727d21fff0e4c3ab035903b7fd593` |
+| `dilocc0` | 16,090 | `594e3afb10a5ecec8f4d53d201d4ebfddd71f47f651d75d6fb64e9bb51a0d0b9` |
 | `lexer` | 25,023 | `140635bb0cf7d7e9f2fb07351bc770f6f8a8df11a03910bc02b949cbf776937f` |
 | `parser` | 32,970 | `f01de385f94eae89e52e57269d59589a765b773657d4f19a5304929120c0e9e2` |
 | `ast` | 68,733 | `ed7700e2134102c00774672ea6b31d13dca0daf5cdd16304e5f7c83bb9995053` |
