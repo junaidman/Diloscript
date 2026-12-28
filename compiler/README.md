@@ -6,9 +6,10 @@ native bootstrap chain (`hex0.elf` -> `hex0c` -> `hex1` -> `hex2` ->
 `hex3` -> `hex4` -> `dilocc0` -> `lexer`) with no external compiler,
 assembler, linker, or interpreter dependencies.
 
-The lexer and syntax parser are written in Diloscript. The semantic
-checker and native code generator are still to come; this is not yet
-a self-hosted compiler.
+The lexer, syntax parser and [AST builder](AST.md) share Diloscript
+routines. The AST builder accepts source directly or DLT1 with its
+source appended. It can also verify saved DLA1 trees. Semantic analysis
+and native code generation in Diloscript are still to come.
 
 ## Token stream format (`DLT1`)
 
@@ -62,13 +63,13 @@ validation.
 ## Reuse
 
 `lex_source(src, toks, strpool) returns bool` does not write to stdout.
-A later integrated frontend can call it directly and inspect the filled
-`toks` and `strpool` buffers. The current parser reads DLT1 from stdin.
+The AST builder calls it directly to fill the `toks` and `strpool`
+buffers. The standalone parser reads DLT1 from stdin.
 
 ## Build and test
 
-From the repository root (prefix with `RUNNER=qemu-x86_64` on
-non-x86-64 hosts):
+Run the following from the repository root on Linux x86-64. For a
+complete build with an optional QEMU runner, see [Build and run](AST.md#build-and-run).
 
 ```sh
 d=bootstrap/experiments/x86_64-linux
@@ -88,16 +89,14 @@ sh compiler/test-lexer.sh
 Expected binary: `25,023` bytes, SHA-256
 `140635bb0cf7d7e9f2fb07351bc770f6f8a8df11a03910bc02b949cbf776937f`.
 `compiler/lexer.dilo` itself lexes to `3,165` tokens (well within
-`dilocc0`'s 4,094-token stage0 limit).
+the stage0 limit of 16,383 non-EOF tokens).
 
 ## Limitations
 
 - Single-file source (no multi-file modules or imports yet).
 - No UTF-8 well-formedness validation inside strings.
-- Stage0 `dilocc0` remains limited to `65,536`-byte input and `4,094`
-  non-EOF tokens when compiling Diloscript programs; a larger
-  Diloscript-written parser/codegen will either split carefully or
-  extend `dilocc0` limits.
+- Stage0 accepts 65,536 source bytes and 16,383 non-EOF tokens.
+  Code, relocation and routine tables have separate [limits](../bootstrap/dilocc0/README.md).
 
 ## Syntax parser
 
@@ -134,12 +133,12 @@ only supported control bytes, and their exact quoted width must match
 the escape encoding. These checks reject structurally impossible
 streams; they do not authenticate tokens against the original source.
 
-The parser checks syntax only, including draft grammar forms that
-dilocc0 does not compile (for instance generic type syntax). DLT1 does
-not preserve identifier spelling, so it cannot yet resolve names,
-check types or permissions, or construct an AST with identifier text.
-It does not generate executable code. The next frontend stage needs
-the original source alongside its tokens or a revised container.
+The parser checks syntax only, including draft forms such as generic
+types. Its driver passes a zero-capacity node buffer to disable output.
+The [AST driver](AST.md) supplies a bounded buffer to the same grammar
+routines and preserves identifier spelling via the original source.
 
-Native Linux x86-64 binary: 26,560 bytes; SHA-256
-`0f68801258942e6bfed4d912f5cb067c0c37859597e79c0b478f1b943042656d`.
+Linux x86-64 parser binary, 32,970 bytes, SHA-256
+`f01de385f94eae89e52e57269d59589a765b773657d4f19a5304929120c0e9e2`.
+See [bootstrap results](../docs/bootstrap.md#reproducible-build) for the
+complete chain.

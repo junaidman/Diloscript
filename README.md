@@ -24,7 +24,7 @@ A source file has a `.dilo` extension. A unit declares the external operations i
 
 ## The compiler
 
-The bootstrap starts with a small x86-64 machine-code seed and builds successive assemblers, then `dilocc0`, which emits Linux ELF executables directly. The lexer and syntax parser are now written in Diloscript and built by `dilocc0`. The remaining frontend and backend work is needed before the compiler can build itself. See [the bootstrap notes](docs/bootstrap.md) for the build chain and [compiler frontend](compiler/README.md) for tests.
+The bootstrap starts with a small x86-64 machine-code seed and builds successive assemblers, then `dilocc0`, which emits Linux ELF executables directly. The lexer, syntax parser and [AST builder](compiler/AST.md) are written in Diloscript and built by `dilocc0`. The builder preserves the source, tokens and untyped tree in a single DLA1 file. Semantic analysis and code generation in Diloscript remain before the compiler can build itself. See [the bootstrap notes](docs/bootstrap.md) for the build chain and [compiler frontend](compiler/README.md) for tests.
 
 Memory management, the type system and access control are being designed alongside the compiler. We want to measure the cost of these choices rather than make performance claims before there are working binaries.
 

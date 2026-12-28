@@ -3,6 +3,15 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+run_bin() {
+    if [ -n "${RUNNER:-}" ]; then
+        "$RUNNER" "$@"
+    else
+        "$@"
+    fi
+}
+
 cp hex0.elf "$tmp/hex0"
 chmod +x "$tmp/hex0"
 seed="$tmp/hex0"
@@ -10,7 +19,7 @@ count=0
 check() {
     expected_status=$1
     status=0
-    "$seed" < "$tmp/input" > "$tmp/output" || status=$?
+    run_bin "$seed" < "$tmp/input" > "$tmp/output" || status=$?
     [ "$status" -eq "$expected_status" ]
     cmp "$tmp/expected" "$tmp/output"
     count=$((count+1))

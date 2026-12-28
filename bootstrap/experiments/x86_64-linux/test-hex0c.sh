@@ -3,15 +3,24 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+run_bin() {
+    if [ -n "${RUNNER:-}" ]; then
+        "$RUNNER" "$@"
+    else
+        "$@"
+    fi
+}
+
 cp hex0.elf "$tmp/hex0"
 chmod +x "$tmp/hex0"
-"$tmp/hex0" < hex0c.hex > "$tmp/hex0c"
+run_bin "$tmp/hex0" < hex0c.hex > "$tmp/hex0c"
 chmod +x "$tmp/hex0c"
 seed="$tmp/hex0c"
 count=0
 check() {
     status=0
-    "$seed" < "$tmp/input" > "$tmp/output" || status=$?
+    run_bin "$seed" < "$tmp/input" > "$tmp/output" || status=$?
     [ "$status" -eq "$1" ]
     cmp "$tmp/expected" "$tmp/output"
     count=$((count+1))
@@ -70,20 +79,20 @@ check 0
 cp hex0c.hex "$tmp/input"
 check 0
 # Produce a separate runnable ELF from annotated machine bytes.
-"$seed" < hello.hexsrc > "$tmp/hello"
+run_bin "$seed" < hello.hexsrc > "$tmp/hello"
 chmod +x "$tmp/hello"
-"$tmp/hello" > "$tmp/output"
+run_bin "$tmp/hello" > "$tmp/output"
 printf 'Hello from Diloscript bootstrap!\n' > "$tmp/expected"
 cmp "$tmp/expected" "$tmp/output"
 count=$((count+1))
-# A closed input fd and a failed output must report I/O errors.
+# An unreadable input and an unwritable output must report I/O errors.
 status=0
-"$seed" 0<&- > "$tmp/output" || status=$?
+run_bin "$seed" 0>/dev/null > "$tmp/output" || status=$?
 [ "$status" -eq 1 ]; [ ! -s "$tmp/output" ]
 count=$((count+1))
 printf '00' > "$tmp/input"
 status=0
-"$seed" < "$tmp/input" 1>&- || status=$?
+run_bin "$seed" < "$tmp/input" 1</dev/null || status=$?
 [ "$status" -eq 1 ]
 count=$((count+1))
 [ "$count" -eq 23 ]

@@ -13,7 +13,7 @@ self-hosted Diloscript compiler.
 ## Files
 
 - `dilocc0.hex4src`: compiler source in `hex4` syntax (233 named symbols,
-  81,893 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
+  81,942 bytes; fits within `hex4`'s 256-symbol and 131,072-byte limits).
 - `lex_demo.dilo`: small Diloscript lexer demonstrator (reads stdin,
   tokenizes whitespace, integer runs, identifiers and punctuation using
   `while`, `text.byte_at` and `text.slice`).
@@ -22,20 +22,18 @@ self-hosted Diloscript compiler.
   write/exit code into a bounded `bytes` buffer, patches `p_filesz`,
   `p_memsz`, RIP-relative `lea rsi` and message length, freezes the
   buffer and writes the runnable binary to stdout).
-- `test-dilocc0.sh`: 304 end-to-end shell checks (supports optional
+- `test-dilocc0.sh`: 305 end-to-end shell checks (supports optional
   `RUNNER=`; defaults to direct execution on Linux x86-64).
 
 Built ELF binaries are not committed.
 
 ## Architecture and limits
 
-`dilocc0` maps a single 524,288-byte (`0x80000`) anonymous read/write
+`dilocc0` maps a single 1,048,576-byte (`0x100000`) anonymous read/write
 region:
 
 - `r12 + 0x00000`: source input buffer (max 65,536 bytes).
-- `r12 + 0x11000`: token array (4,096 x 32-byte slots: `u32 kind`,
-  `u32 line`, `u32 col`, `u32 off`, `u64 val_or_len`, `u32 aux`; max
-  4,094 source tokens plus trailing `TOK_EOF`).
+- `r12 + 0x11000` to `0x30fff`: unused since moving the token table.
 - `r12 + 0x31000`: decoded string literal pool (max 65,536 bytes).
 - `r12 + 0x41000`: scoped local variable table (64 x 64-byte slots:
   `u32 slot_off`, `u32 name_len`, `u32 is_mut`, `u32 type`, 48-byte
@@ -53,6 +51,9 @@ region:
   48-byte name).
 - `r12 + 0x7a000`: routine call relocation table (1,024 x 16-byte
   slots).
+- `r12 + 0x80000`: token array (16,384 x 32-byte slots: `u32 kind`,
+  `u32 line`, `u32 col`, `u32 off`, `u64 val_or_len`, `u32 aux`; max
+  16,383 source tokens plus trailing `TOK_EOF`).
 
 The compiler runs a signature discovery pass for all `routine`
 declarations (before `entry`), compiles `entry` first at code offset `0`
@@ -346,7 +347,7 @@ sh bootstrap/dilocc0/test-dilocc0.sh
 Expected SHA-256 sums:
 
 ```text
-7b0577c3706a0af90bb9c5bdf0663e41d2b85cefde3d0dcc91b8c5f712b166c4  dilocc0
+31dffe0f032ddcce4aff663a7d3b47fe495727d21fff0e4c3ab035903b7fd593  dilocc0
 c1730f198707b95ccd4fc9292ed37ead4ec51f76684d9d2caefffd949cadf9d9  hello (from examples/hello.dilo)
 9de2827967a882ebd54cc02c2a9718b34169dc71c610db0aa0b5458a0ded6f92  square (from examples/square.dilo)
 b6d45de6c6d78a9b379ba74fb24350524c38ca5b0b8c7206af0ed52b120cd0b5  lex_demo (from bootstrap/dilocc0/lex_demo.dilo)
@@ -396,7 +397,7 @@ and disassembled machine code.
   `100 == counter_i64` fails while `counter_i64 == 100` succeeds.
 - Caps: 64 routines, 8 parameters per routine, 1,024 call relocations,
   64 simultaneously live variable entries and 512 bytes of local frame
-  storage per invocation, 48-byte identifiers, 4,094 source tokens,
+  storage per invocation, 48-byte identifiers, 16,383 source tokens,
   65,536-byte input/string pool/data buffer, 131,072-byte code buffer,
   1,048,576-byte total `stdin.read_all` arena, 4,194,304-byte total
   `bytes` arena (32-byte header + `align8(cap)` per buffer), 64 shared
@@ -405,6 +406,6 @@ and disassembled machine code.
 - Each routine invocation allocates a fixed 512-byte local frame even if
   fewer locals are declared (so very deep recursion consumes ~528 bytes
   plus argument slots per frame).
-- Next required work: begin writing the first Diloscript compiler
-  frontend and x86-64 ELF backend using `while`, `text.*`, `stdin.read_all`,
-  `bytes.*`, `stdout.write` and `stderr.write`.
+- The expanded token table lets this stage compile the combined
+  [AST builder](../../compiler/AST.md) with the existing lexer and parser.
+  The next frontend stage is name resolution and type checking.

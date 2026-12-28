@@ -352,17 +352,18 @@ expect_err 2 'unsupported type'
 head -c 65537 /dev/zero | tr '\000' ' ' > "$tmp/src.dilo"
 expect_err 2 'input exceeds 65536 bytes'
 
-# Token count boundary: > 4,094 non-EOF tokens rejected.
-{
-    printf 'unit tok;\nentry main returns i32\n  give 1'
-    i=0
-    while [ "$i" -lt 2050 ]; do
-        printf '+1'
-        i=$((i+1))
-    done
-    printf ';\nend\n'
-} > "$tmp/src.dilo"
-expect_err 2 'too many tokens'
+# Fill the token table without filling the code buffer. 11 + 2*8186
+# source tokens leave exactly one slot for EOF.
+awk 'BEGIN {
+    printf "unit a"
+    for (i=0; i<8186; i++) printf ".b"
+    print "; entry main returns i32 give 42; end"
+}' > "$tmp/full"
+cp "$tmp/full" "$tmp/src.dilo"
+: > "$tmp/empty"
+compile_and_run 42 "$tmp/empty"
+sed 's/give 42/give -42/' "$tmp/full" > "$tmp/src.dilo"
+expect_err 2 'too many tokens, max 16383'
 
 # 10b. Lexical scope and definite-initialization regression tests.
 # Exact reported bug: binding inside conditional branch must not leak after 'end'.
@@ -2122,5 +2123,5 @@ run_bin "$cc" < examples/hello.dilo 1</dev/null 2> "$tmp/err" || rc=$?
 [ "$rc" -eq 1 ]
 count=$((count+1))
 
-[ "$count" -eq 304 ]
-printf '%s/304 checks passed\n' "$count"
+[ "$count" -eq 305 ]
+printf '%s/305 checks passed\n' "$count"

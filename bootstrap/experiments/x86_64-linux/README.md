@@ -257,9 +257,8 @@ LLVM is required to build or run `hex2`.
 bare-metal Linux x86-64. `test-hex2.sh` tests I/O errors with
 `0>/dev/null` and `1</dev/null` so `-EBADF` is triggered both natively
 and under Android bionic (which reopens closed stdio descriptors `0`/`1`
-to `/dev/null` before executing a binary). The earlier `test-hex0c.sh`
-and `test-hex1.sh` scripts remain unchanged and pass all checks under
-`qemu-x86_64` once those two redirections are replaced accordingly.
+to `/dev/null` before executing a binary). The same redirections are used in `test-hex0c.sh` and
+`test-hex1.sh`. All six test scripts support `RUNNER=qemu-x86_64`.
 
 ## Register and immediate encoding (fifth seed)
 

@@ -1,0 +1,179 @@
+unit dilo_ast;
+access stdin.read;
+access stdout.write;
+access stderr.write;
+
+// Build with ast-source.sh to include lex_source and the parser routines.
+// Re-lex the exact source even if a DLT1 stream was supplied. This also
+// checks trivia, keyword spellings, decoded pool bytes and literal values.
+routine tokenize(src of text) returns text
+    bind toks of bytes = bytes.alloc(524288);
+    bind pool of bytes = bytes.alloc(65536);
+    when not lex_source(src,toks,pool) then give ""; end
+    bind t of bytes = bytes.alloc(16+bytes.len(toks)+bytes.len(pool));
+    bytes.push_slice(t,"DLT1");
+    bytes.push_u32_le(t,1);
+    bytes.push_u32_le(t,bytes.len(toks)/32);
+    bytes.push_u32_le(t,bytes.len(pool));
+    bytes.push_slice(t,bytes.freeze(toks));
+    bytes.push_slice(t,bytes.freeze(pool));
+    give bytes.freeze(t);
+end
+
+// Child counts by DLA1 node kind (see compiler/AST.md).
+routine arity(k of i64,n of i64) returns bool
+    when k == 1 then give n >= 2; end
+    when k == 2 then give n == 1; end
+    when k == 3 then
+        when n == 1 then give true; end
+        give n == 2;
+    end
+    when k == 4 then give n >= 3; end
+    when k == 5 then give n == 3; end
+    when k == 6 then give n == 2; end
+    when k == 7 then give n >= 1; end
+    when k == 8 then give n == 0; end
+    when k == 9 then give n == 0; end
+    when k == 10 then give true; end
+    when k == 11 then give n == 3; end
+    when k == 12 then give n == 3; end
+    when k == 13 then give n == 2; end
+    when k == 14 then give n <= 1; end
+    when k == 15 then
+        when n == 2 then give true; end
+        give n == 3;
+    end
+    when k == 16 then give n == 2; end
+    when k == 17 then give n == 1; end
+    when k == 18 then give n >= 1; end
+    when k == 19 then give n == 1; end
+    when k >= 20 then
+        when k <= 23 then give n == 0; end
+        when k <= 25 then give n == 1; end
+    end
+    when k >= 43 then
+        when k <= 53 then give n == 2; end
+    end
+    give false;
+end
+
+// Postorder invariant: [base,i] is one complete subtree. Walk the
+// already checked children backwards, skipping each entire subtree.
+// No recursion, even for a left spine thousands of operators deep.
+routine valid_tree(nodes of text,eof of i64) returns bool
+    bind size of i64 = text.len(nodes);
+    when size == 0 then give false; end
+    when size%16 != 0 then give false; end
+    bind n of i64 = size/16;
+    when n > eof+1 then give false; end
+    vary i of i64 = 0;
+    while i < n do
+        bind k of i64 = word(nodes,i*16);
+        bind p of i64 = word(nodes,i*16+4);
+        bind q of i64 = word(nodes,i*16+8);
+        bind base of i64 = word(nodes,i*16+12);
+        when p > q then give false; end
+        when q > eof then give false; end
+        when p == q then
+            when k != 10 then give false; end
+        end
+        when base > i then give false; end
+        when i == n-1 then
+            when k != 1 then give false; end
+            when base != 0 then give false; end
+            when p != 0 then give false; end
+            when q != eof then give false; end
+        otherwise
+            when k == 1 then give false; end
+        end
+        vary next of i64 = i;
+        vary limit of i64 = q;
+        vary children of i64 = 0;
+        while next > base do
+            bind child of i64 = (next-1)*16;
+            when word(nodes,child+8) > limit then give false; end
+            limit = word(nodes,child+4);
+            when limit < p then give false; end
+            next = word(nodes,child+12);
+            children = children+1;
+        end
+        when next != base then give false; end
+        when not arity(k,children) then give false; end
+        i = i+1;
+    end
+    give true;
+end
+
+routine error(msg of text) returns i32
+    stderr.write("error: ");
+    stderr.write(msg);
+    stderr.write("\n");
+    give 2;
+end
+
+entry main returns i32
+    // Input is source, DLT1 followed by source, or a complete DLA1.
+    // Check section extents before slicing any untrusted input.
+    bind input of text = stdin.read_all(1048576);
+    bind size of i64 = text.len(input);
+    vary magic of text = "";
+    when size >= 4 then magic = text.slice(input,0,4); end
+    bind checking of bool = magic == "DLA1";
+    vary paired of bool = magic == "DLT1";
+    vary start of i64 = 0;
+    vary src of text = input;
+    vary supplied of text = "";
+    when checking then
+        when size < 16 then give error("truncated DLA1 header"); end
+        when word(input,4) != 1 then give error("invalid DLA1 version"); end
+        bind n of i64 = word(input,8);
+        when n < 1 then give error("missing DLA1 root"); end
+        when n > 16384 then give error("DLA1 node limit exceeded"); end
+        start = 16+n*16;
+        when start > size then give error("truncated DLA1 nodes"); end
+        paired = true;
+    end
+    when paired then
+        when size-start < 16 then give error("truncated DLT1 header"); end
+        bind stop of i64 = start+16+word(input,start+8)*32+word(input,start+12);
+        when stop > size then give error("truncated DLT1 stream"); end
+        supplied = text.slice(input,start,stop);
+        when not valid(supplied) then give error("invalid DLT1 stream"); end
+        src = text.slice(input,stop,size);
+        when text.len(src) != field(supplied,count(supplied)-1,12) then
+            give error("source length does not match DLT1 EOF");
+        end
+        when checking then
+            when word(input,12) != text.len(src) then give error("invalid DLA1 source length"); end
+        end
+    end
+    when text.len(src) > 65536 then give error("source exceeds 65536 bytes"); end
+    bind t of text = tokenize(src);
+    when text.len(t) == 0 then give 2; end
+    when paired then
+        when supplied != t then give error("DLT1 does not match source"); end
+    end
+    // Each node can be charged to a distinct token, including EOF.
+    bind a of bytes = bytes.alloc(count(t)*16);
+    when program(t,a) < 0 then give 2; end
+    bind nodes of text = bytes.freeze(a);
+    when not valid_tree(nodes,count(t)-1) then give error("invalid generated AST"); end
+    when checking then
+        bind candidate of text = text.slice(input,16,start);
+        when not valid_tree(candidate,count(t)-1) then
+            give error("invalid DLA1 node, span or subtree reference");
+        end
+        when candidate != nodes then give error("DLA1 tree does not match source"); end
+        give 0;
+    end
+    bind header of bytes = bytes.alloc(16);
+    bytes.push_slice(header,"DLA1");
+    bytes.push_u32_le(header,1);
+    bytes.push_u32_le(header,text.len(nodes)/16);
+    bytes.push_u32_le(header,text.len(src));
+    stdout.write(bytes.freeze(header));
+    stdout.write(nodes);
+    stdout.write(t);
+    stdout.write(src);
+    give 0;
+end
