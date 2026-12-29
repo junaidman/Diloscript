@@ -32,3 +32,26 @@ it does not prove memory safety.
 
 This test is independent of the semantic analyzer and does not change
 DLA1, DLT1, stage0 or the language grammar.
+
+## Generated tree and source-position regression tests
+
+```sh
+python3 tests/ast-wire/shapes.py
+python3 tests/ast-wire/shapes.py --seed 20261229 --iterations 256
+```
+
+Unlike a round trip through the same parser, each generated grammar
+fixture constructs the expected postorder nodes, token records, decoded
+string pool and source bytes while writing the source. The resulting
+expected DLA1 bytes are compared with the actual native output for both
+source and DLT1/source input. The native verifier also consumes the
+independent expected tree. This exercises operator precedence and
+associativity, qualified names, generic type syntax, declaration and
+statement order, empty blocks, scope boundaries and byte positions
+across tabs, CR, LF, CRLF and UTF-8 comments and strings.
+
+These are syntax-level fixtures; valid syntax may still be rejected by
+semantic analysis. Python is a testing dependency only. Each seed is
+reproducible independently: use `--seed SEED --iterations 1` for a
+reported failing seed. The exact source and expected tree are saved
+alongside the failure reason.
